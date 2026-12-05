@@ -14,7 +14,8 @@ All notable changes to the Moj Elektro Stats integration. Versions follow [SemVe
 
 ### Added
 
-- **Reconfigure** (the integration's menu): change the API token or the server without adding the integration again.
+- **Reconfigure** (the integration's menu): change the API token or the server without adding the integration again; a token left empty stays as it was.
+- **A meter is added once.** Adding a meter that already has an entry stops with "This meter is already added". Existing entries get their meter as their id on the first start.
 
 ### Changed
 

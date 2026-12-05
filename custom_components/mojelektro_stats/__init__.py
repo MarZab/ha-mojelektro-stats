@@ -18,6 +18,7 @@ from custom_components.mojelektro_stats import (
 )
 from custom_components.mojelektro_stats._kit.remove import async_remove_data
 from custom_components.mojelektro_stats.const import (
+    CONF_IDENTIFIKATOR,
     CONF_INFLUXDB,
     CONF_INFLUXDB_API_VERSION,
     CONF_INFLUXDB_BUCKET,
@@ -84,7 +85,24 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             entry, data=data, options={**entry.options, **options}, version=3
         )
         _LOGGER.info("Migrated the entry to version 3 (settings in its options)")
+    if entry.version == 3 and entry.minor_version < 2:
+        _set_unique_id(hass, entry)
     return entry.version == 3
+
+
+def _set_unique_id(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """3.2: the meter's identifikator is the entry's unique id (one entry per meter). An entry
+    with no meter, more than one, or the same meter as another entry keeps none."""
+    points = entry.data.get(CONF_USAGE_POINTS) or []
+    unique_id = str(points[0][CONF_IDENTIFIKATOR]) if len(points) == 1 else None
+    others = {
+        other.unique_id
+        for other in hass.config_entries.async_entries(entry.domain)
+        if other.entry_id != entry.entry_id
+    }
+    if entry.unique_id is not None or unique_id in others:
+        unique_id = entry.unique_id
+    hass.config_entries.async_update_entry(entry, unique_id=unique_id, minor_version=2)
 
 
 def _migrate_to_2(hass: HomeAssistant, entry: ConfigEntry) -> bool:

@@ -17,6 +17,8 @@ Don't add new `requirements` entries casually — every entry is installed into 
 
 ## ConfigFlow
 
+The config flow is the kit's `ConnectionFlow` (`_kit/connection.py`): `async_connect` checks that the token sees the entry's meter (reauth, Reconfigure; `NotFoundError` is `WrongAccount`), and `async_connected` goes on with the meter and routing steps. The meter's identifikator is the entry's unique id.
+
 Steps:
 1. `user` — API token + server. Validate the token with a cheap request (e.g. `get_merilno_mesto` on the user-supplied identifier from step 2, or a probe of any known endpoint). The lib no longer exposes `/reading-type` at runtime; use it as a cheap GET if you must validate before asking for a meter.
 2. `add_usage_point` — short identifikator or 18-digit GSRN. Validate via `get_merilno_mesto`.

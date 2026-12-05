@@ -91,7 +91,7 @@
       },
       "reconfigure": {
         "title": "Moj Elektro connection",
-        "description": "Change the API token or the server. The new token must see the same meters.",
+        "description": "Change the API token or the server. The new token must see the same meter; leave it empty to keep the saved one.",
         "data": {
           "api_token": "API token",
           "server": "Server"
@@ -108,14 +108,15 @@
       "cannot_connect_influx": "Cannot reach InfluxDB",
       "unknown_database": "Database not found on the InfluxDB server",
       "unknown_influx": "Unexpected InfluxDB error",
-      "wrong_account": "This token does not see the meter {identifikator}: use a token of the account the meter belongs to"
+      "wrong_account": "This token does not see the meter of {title}: use a token of the account the meter belongs to"
     },
     "create_entry": {
       "influxdb_verified": "InfluxDB connection verified. Found {count} existing data points."
     },
     "abort": {
       "reauth_successful": "The new token works; syncing goes on.",
-      "reconfigure_successful": "Saved; the integration was reloaded."
+      "reconfigure_successful": "Saved; the integration was reloaded.",
+      "already_configured": "This meter is already added."
     }
   },
   "options": {

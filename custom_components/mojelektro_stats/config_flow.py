@@ -5,7 +5,8 @@ account) with exactly one merilno mesto. The API permits more than one meter
 per service, but in practice each user controls one and the multi-meter UX
 was more confusion than value. To track several meters, add multiple entries.
 
-ConfigFlow:
+ConfigFlow (the kit's ConnectionFlow: reauth asks for a new token, Reconfigure changes the
+token or the server; a token that cannot see the entry's meter is refused):
 1. `user` — token + server.
 2. `add_usage_point` — identifikator; validates via `get_merilno_mesto`
    and captures `naziv`.
@@ -54,6 +55,13 @@ import voluptuous as vol
 
 from custom_components.mojelektro_stats import (
     _bootstrap,  # noqa: F401  # pyright: ignore[reportUnusedImport]
+)
+from custom_components.mojelektro_stats._kit.connection import (
+    CannotConnect,
+    Connected,
+    ConnectionFlow,
+    InvalidAuth,
+    WrongAccount,
 )
 from custom_components.mojelektro_stats._kit.options import SAVE, OptionsFlowMenu
 from custom_components.mojelektro_stats.const import (
@@ -213,27 +221,6 @@ async def _validate_meter(
         return await client.get_merilno_mesto(identifikator)
 
 
-async def _check_token(
-    hass: HomeAssistant, token: str, server_name: str, usage_points: list[Mapping[str, Any]]
-) -> tuple[dict[str, str], dict[str, str]]:
-    """Errors (and their placeholders) of a new token: it must still see every configured
-    meter, so a token of another account is refused. Without meters there is nothing to ask."""
-    server = _server_from_str(server_name)
-    for point in usage_points:
-        identifikator = str(point[CONF_IDENTIFIKATOR])
-        try:
-            await _validate_meter(hass, token, server, identifikator)
-        except AuthError:
-            return {"base": "invalid_auth"}, {}
-        except NotFoundError:
-            return {"base": "wrong_account"}, {"identifikator": identifikator}
-        except TransportError:
-            return {"base": "cannot_connect"}, {}
-        except MojElektroError:
-            return {"base": "unknown"}, {}
-    return {}, {}
-
-
 def _extract_naziv(payload: MerilnoMesto) -> str:
     return str(payload.get("naziv") or "")
 
@@ -272,43 +259,6 @@ class _FlowStepsMixin:
     def _store(self) -> dict[str, Any]:
         """Where the InfluxDB steps read and write `influxdb`."""
         return self._data
-
-    async def async_step_add_usage_point(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            server = _server_from_str(self._data[CONF_SERVER])
-            try:
-                payload = await _validate_meter(
-                    self.hass,
-                    self._data[CONF_TOKEN],
-                    server,
-                    user_input[CONF_IDENTIFIKATOR],
-                )
-            except AuthError:
-                errors["base"] = "invalid_auth"
-            except NotFoundError:
-                errors[CONF_IDENTIFIKATOR] = "unknown_meter"
-            except TransportError:
-                errors["base"] = "cannot_connect"
-            except InvalidRequestError:
-                errors["base"] = "invalid_input"
-            except MojElektroError:
-                errors["base"] = "unknown"
-            else:
-                self._editing_index = None
-                self._pending_point = {
-                    CONF_IDENTIFIKATOR: user_input[CONF_IDENTIFIKATOR],
-                    CONF_NAZIV: _extract_naziv(payload),
-                    CONF_ROUTING: {},
-                }
-                return await self.async_step_configure_measurements()
-        return self.async_show_form(
-            step_id="add_usage_point",
-            data_schema=vol.Schema({vol.Required(CONF_IDENTIFIKATOR): str}),
-            errors=errors,
-        )
 
     async def async_step_configure_measurements(
         self, user_input: dict[str, Any] | None = None
@@ -495,11 +445,23 @@ def _create_entry_result(
     return flow.async_create_entry(**kwargs)
 
 
-class MojElektroConfigFlow(_FlowStepsMixin, config_entries.ConfigFlow, domain=DOMAIN):
+CONNECTION: Final = probatio.Schema(
+    {
+        probatio.Required(CONF_TOKEN): _PASSWORD_SELECTOR,
+        probatio.Required(CONF_SERVER, default=SERVER_PROD): probatio.In(
+            [SERVER_PROD, SERVER_TEST]
+        ),
+    }
+)
+
+
+class MojElektroConfigFlow(_FlowStepsMixin, ConnectionFlow, domain=DOMAIN):
     # v2: per-reading-type routing is a list of sink names ({rt: [sink, ...]}).
     # v3: the routing, the daily sync and InfluxDB are options (settings.py);
-    # async_migrate_entry moves them.
+    # async_migrate_entry moves them. 3.2: the meter's identifikator is the unique id.
     VERSION = 3
+    MINOR_VERSION = 2
+    CONNECTION = CONNECTION
 
     def __init__(self) -> None:
         self._data = {}
@@ -507,84 +469,72 @@ class MojElektroConfigFlow(_FlowStepsMixin, config_entries.ConfigFlow, domain=DO
         self._editing_index = None
         self.influxdb_point_count = None
 
-    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        if user_input is not None:
-            self._data = {
-                CONF_TOKEN: user_input[CONF_TOKEN],
-                CONF_SERVER: user_input[CONF_SERVER],
-                CONF_USAGE_POINTS: [],
-            }
-            return await self.async_step_add_usage_point()
-        return self.async_show_form(
-            step_id="user",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(CONF_TOKEN): _PASSWORD_SELECTOR,
-                    vol.Required(CONF_SERVER, default=SERVER_PROD): vol.In(
-                        [SERVER_PROD, SERVER_TEST]
-                    ),
-                }
-            ),
-        )
-
-    async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
-        """Moj Elektro refused the token (it expired or was revoked): ask for a new one."""
-        return await self.async_step_reauth_confirm()
-
-    async def async_step_reauth_confirm(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        entry = self._get_reauth_entry()
-        errors: dict[str, str] = {}
-        placeholders: dict[str, str] = {}
-        if user_input is not None:
-            token = user_input[CONF_TOKEN]
-            errors, placeholders = await _check_token(
-                self.hass, token, entry.data[CONF_SERVER], entry.data.get(CONF_USAGE_POINTS, [])
-            )
-            if not errors:
-                return self.async_update_reload_and_abort(entry, data_updates={CONF_TOKEN: token})
-        return self.async_show_form(
-            step_id="reauth_confirm",
-            data_schema=vol.Schema({vol.Required(CONF_TOKEN): _PASSWORD_SELECTOR}),
-            errors=errors,
-            description_placeholders=placeholders,
-        )
-
-    async def async_step_reconfigure(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Another token or server for the same meters (the integration's menu > Reconfigure)."""
-        entry = self._get_reconfigure_entry()
-        errors: dict[str, str] = {}
-        placeholders: dict[str, str] = {}
-        if user_input is not None:
-            errors, placeholders = await _check_token(
-                self.hass,
-                user_input[CONF_TOKEN],
-                user_input[CONF_SERVER],
-                entry.data.get(CONF_USAGE_POINTS, []),
-            )
-            if not errors:
-                return self.async_update_reload_and_abort(
-                    entry,
-                    data_updates={
-                        CONF_TOKEN: user_input[CONF_TOKEN],
-                        CONF_SERVER: user_input[CONF_SERVER],
-                    },
+    async def async_connect(self, data: dict[str, Any]) -> Connected:
+        """The token must see every meter the entry has (reauth, Reconfigure): a token of
+        another account does not. Adding has no meter yet, and the API has no cheap call to
+        check a token without one: the meter step checks it."""
+        points: list[Mapping[str, Any]] = data.get(CONF_USAGE_POINTS) or []
+        server = _server_from_str(data[CONF_SERVER])
+        for point in points:
+            try:
+                await _validate_meter(
+                    self.hass, data[CONF_TOKEN], server, str(point[CONF_IDENTIFIKATOR])
                 )
-        return self.async_show_form(
-            step_id="reconfigure",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(CONF_TOKEN): _PASSWORD_SELECTOR,
-                    vol.Required(CONF_SERVER, default=entry.data[CONF_SERVER]): vol.In(
-                        [SERVER_PROD, SERVER_TEST]
-                    ),
+            except AuthError as err:
+                raise InvalidAuth(str(err)) from err
+            except NotFoundError as err:
+                raise WrongAccount(str(err)) from err
+            except TransportError as err:
+                raise CannotConnect(str(err)) from err
+        unique_id = str(points[0][CONF_IDENTIFIKATOR]) if points else None
+        return Connected(unique_id=unique_id, title=_entry_title(data))
+
+    async def async_connected(self, data: dict[str, Any], connected: Connected) -> ConfigFlowResult:
+        self._data = {
+            CONF_TOKEN: data[CONF_TOKEN],
+            CONF_SERVER: data[CONF_SERVER],
+            CONF_USAGE_POINTS: [],
+        }
+        return await self.async_step_add_usage_point()
+
+    async def async_step_add_usage_point(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            server = _server_from_str(self._data[CONF_SERVER])
+            try:
+                payload = await _validate_meter(
+                    self.hass,
+                    self._data[CONF_TOKEN],
+                    server,
+                    user_input[CONF_IDENTIFIKATOR],
+                )
+            except AuthError:
+                errors["base"] = "invalid_auth"
+            except NotFoundError:
+                errors[CONF_IDENTIFIKATOR] = "unknown_meter"
+            except TransportError:
+                errors["base"] = "cannot_connect"
+            except InvalidRequestError:
+                errors["base"] = "invalid_input"
+            except MojElektroError:
+                errors["base"] = "unknown"
+            else:
+                # One entry per meter: its identifikator is the entry's unique id.
+                await self.async_set_unique_id(str(user_input[CONF_IDENTIFIKATOR]))
+                self._abort_if_unique_id_configured()
+                self._editing_index = None
+                self._pending_point = {
+                    CONF_IDENTIFIKATOR: user_input[CONF_IDENTIFIKATOR],
+                    CONF_NAZIV: _extract_naziv(payload),
+                    CONF_ROUTING: {},
                 }
-            ),
+                return await self.async_step_configure_measurements()
+        return self.async_show_form(
+            step_id="add_usage_point",
+            data_schema=vol.Schema({vol.Required(CONF_IDENTIFIKATOR): str}),
             errors=errors,
-            description_placeholders=placeholders,
         )
 
     async def _after_configure_point(self) -> ConfigFlowResult:

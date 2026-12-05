@@ -345,3 +345,50 @@ async def test_an_entry_that_cannot_be_migrated_is_left_alone(
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.MIGRATION_ERROR
     assert (entry.version, dict(entry.data)) == (1, before)
+
+
+@pytest.mark.ha
+async def test_reconfigure_keeps_the_token_left_empty(
+    recorder_mock: object, hass: HomeAssistant, client: MagicMock
+) -> None:
+    entry = _entry(hass)
+    flow_id = await _start_flow(hass, entry, SOURCE_RECONFIGURE)
+    with patch(
+        "custom_components.mojelektro_stats.config_flow._validate_meter", return_value={}
+    ) as validate:
+        result = await hass.config_entries.flow.async_configure(flow_id, {CONF_SERVER: SERVER_PROD})
+        await hass.async_block_till_done()
+    assert result["reason"] == "reconfigure_successful"
+    assert validate.await_args.args[1] == "old-token"  # checked with the saved token
+    assert (entry.data[CONF_TOKEN], entry.data[CONF_SERVER]) == ("old-token", SERVER_PROD)
+
+
+@pytest.mark.ha
+async def test_a_meter_is_added_once(recorder_mock: object, hass: HomeAssistant) -> None:
+    MockConfigEntry(domain=DOMAIN, version=3, minor_version=2, unique_id=GSRN).add_to_hass(hass)
+    flows = hass.config_entries.flow
+    result = await flows.async_init(DOMAIN, context={"source": "user"})
+    result = await flows.async_configure(
+        result["flow_id"], {CONF_TOKEN: "tok", CONF_SERVER: SERVER_TEST}
+    )
+    assert result["step_id"] == "add_usage_point"
+    with patch(
+        "custom_components.mojelektro_stats.config_flow._validate_meter",
+        return_value={"naziv": "Home"},
+    ):
+        result = await flows.async_configure(result["flow_id"], {CONF_IDENTIFIKATOR: GSRN})
+    assert (result["type"], result["reason"]) == (FlowResultType.ABORT, "already_configured")
+
+
+@pytest.mark.ha
+@pytest.mark.parametrize("taken", [False, True])
+async def test_an_entry_gets_its_meter_as_its_unique_id(
+    recorder_mock: object, hass: HomeAssistant, client: MagicMock, taken: bool
+) -> None:
+    if taken:  # another entry has the same meter: neither is changed
+        MockConfigEntry(domain=DOMAIN, version=3, minor_version=2, unique_id=GSRN).add_to_hass(hass)
+    entry = _entry(hass)
+    assert (entry.minor_version, entry.unique_id) == (1, None)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert (entry.minor_version, entry.unique_id) == (2, None if taken else GSRN)

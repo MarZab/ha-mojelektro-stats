@@ -91,7 +91,7 @@
       },
       "reconfigure": {
         "title": "Povezava z Moj Elektro",
-        "description": "Spremenite API žeton ali strežnik. Nov žeton mora videti iste števce.",
+        "description": "Spremenite API žeton ali strežnik. Nov žeton mora videti isti števec; pustite ga praznega, da ostane shranjeni.",
         "data": {
           "api_token": "API žeton",
           "server": "Strežnik"
@@ -108,14 +108,15 @@
       "cannot_connect_influx": "Povezava z InfluxDB ni mogoča",
       "unknown_database": "Baze ni mogoče najti na strežniku InfluxDB",
       "unknown_influx": "Nepričakovana napaka InfluxDB",
-      "wrong_account": "Ta žeton ne vidi števca {identifikator}: uporabite žeton računa, kateremu števec pripada"
+      "wrong_account": "Ta žeton ne vidi števca integracije {title}: uporabite žeton računa, kateremu števec pripada"
     },
     "create_entry": {
       "influxdb_verified": "Povezava z InfluxDB preverjena. Najdenih {count} obstoječih podatkovnih točk."
     },
     "abort": {
       "reauth_successful": "Nov žeton deluje; usklajevanje se nadaljuje.",
-      "reconfigure_successful": "Shranjeno; integracija je bila ponovno naložena."
+      "reconfigure_successful": "Shranjeno; integracija je bila ponovno naložena.",
+      "already_configured": "Ta števec je že dodan."
     }
   },
   "options": {
