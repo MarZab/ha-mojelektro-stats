@@ -81,6 +81,21 @@
           "username": "Uporabniško ime InfluxDB.",
           "password": "Geslo za tega uporabnika."
         }
+      },
+      "reauth_confirm": {
+        "title": "Nov API žeton Moj Elektro",
+        "description": "Moj Elektro ne sprejema več API žetona. Vnesite novega (mojelektro.si, Račun → API).",
+        "data": {
+          "api_token": "API žeton"
+        }
+      },
+      "reconfigure": {
+        "title": "Povezava z Moj Elektro",
+        "description": "Spremenite API žeton ali strežnik. Nov žeton mora videti iste števce.",
+        "data": {
+          "api_token": "API žeton",
+          "server": "Strežnik"
+        }
       }
     },
     "error": {
@@ -92,10 +107,15 @@
       "invalid_influx_auth": "Neveljaven InfluxDB žeton",
       "cannot_connect_influx": "Povezava z InfluxDB ni mogoča",
       "unknown_database": "Baze ni mogoče najti na strežniku InfluxDB",
-      "unknown_influx": "Nepričakovana napaka InfluxDB"
+      "unknown_influx": "Nepričakovana napaka InfluxDB",
+      "wrong_account": "Ta žeton ne vidi števca {identifikator}: uporabite žeton računa, kateremu števec pripada"
     },
     "create_entry": {
       "influxdb_verified": "Povezava z InfluxDB preverjena. Najdenih {count} obstoječih podatkovnih točk."
+    },
+    "abort": {
+      "reauth_successful": "Nov žeton deluje; usklajevanje se nadaljuje.",
+      "reconfigure_successful": "Shranjeno; integracija je bila ponovno naložena."
     }
   },
   "options": {
@@ -218,6 +238,11 @@
         "statistics": "Statistika",
         "influxdb": "InfluxDB"
       }
+    }
+  },
+  "exceptions": {
+    "store_too_new": {
+      "message": "{name} je shranila novejša različica integracije (različica {version}): znova namestite to različico ali obnovite varnostno kopijo."
     }
   }
 }

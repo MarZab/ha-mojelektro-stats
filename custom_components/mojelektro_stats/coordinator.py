@@ -9,7 +9,12 @@ still be unstable). Half-open at the upper end; first sync starts
 Per-point error isolation: a fetch failure on one usage point does not stop
 the others, but the coordinator surfaces an `UpdateFailed` at the end if any
 point failed. `last_synced_end` for a point only advances after its dispatch
-completes without errors — so retries are idempotent.
+completes without errors — so retries are idempotent — and is saved (sync_store.py), so a
+restart or reload goes on from there.
+
+A failed scheduled sync is tried again after 15 minutes, then 30, 1, 2 and 4 hours
+(RETRY_DELAYS), not a day later; an expired token is not retried (Home Assistant asks for a new
+one). DataUpdateCoordinator logs the outage once and its end once.
 """
 
 from __future__ import annotations
@@ -17,19 +22,21 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterator, Mapping
 from contextlib import AsyncExitStack
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import logging
 from typing import Any, Final
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from custom_components.mojelektro_stats import (
     _bootstrap,  # noqa: F401  # pyright: ignore[reportUnusedImport]
 )
+from custom_components.mojelektro_stats._kit.store import keep_unknown
 from custom_components.mojelektro_stats.const import (
     CONF_IDENTIFIKATOR,
     CONF_ROUTING,
@@ -39,6 +46,7 @@ from custom_components.mojelektro_stats.const import (
     SYNC_CUTOFF_HOURS,
 )
 from custom_components.mojelektro_stats.dispatcher import Dispatcher
+from custom_components.mojelektro_stats.sync_store import SyncStore, stored_from
 from mojelektro_api import (
     BY_NAME,
     AuthError,
@@ -50,6 +58,9 @@ from mojelektro_api import (
 
 _LOGGER: Final = logging.getLogger(__name__)
 _PER_POINT_TIMEOUT_S: Final = 60
+RETRY_DELAYS: Final = tuple(timedelta(minutes=minutes) for minutes in (15, 30, 60, 120, 240))
+"""After a failed scheduled sync: when to try again, one after the other."""
+_SAVE_DELAY_S: Final = 1
 
 
 class MojElektroDataUpdateCoordinator(DataUpdateCoordinator[None]):
@@ -66,6 +77,8 @@ class MojElektroDataUpdateCoordinator(DataUpdateCoordinator[None]):
         last_synced_end: Mapping[str, date] | None = None,
         backfill_days: int = DEFAULT_BACKFILL_DAYS,
         config_entry: ConfigEntry | None = None,
+        store: SyncStore | None = None,
+        stored: Mapping[str, Any] | None = None,
     ) -> None:
         super().__init__(
             hass,
@@ -82,6 +95,48 @@ class MojElektroDataUpdateCoordinator(DataUpdateCoordinator[None]):
         self.dispatcher = dispatcher
         self.last_synced_end: dict[str, date] = dict(last_synced_end or {})
         self.backfill_days = backfill_days
+        self._store = store
+        self._stored = stored
+        self._retries = 0
+        self._unsub_retry: CALLBACK_TYPE | None = None
+
+    def _advance(self, gsrn: str, end: date) -> None:
+        """A point is synced up to `end`: saved shortly after (and at shutdown at the latest)."""
+        self.last_synced_end[gsrn] = end
+        if self._store is not None:
+            self._store.async_delay_save(
+                lambda: keep_unknown(self._stored, stored_from(self.last_synced_end)),
+                _SAVE_DELAY_S,
+            )
+
+    async def async_sync(self, *, retry: bool = False) -> None:
+        """A scheduled sync (or, with `retry`, its next try): on failure, try again after the
+        next of RETRY_DELAYS; after the last one, the next scheduled sync takes over."""
+        self.async_cancel_retry()
+        if not retry:
+            self._retries = 0
+        await self.async_refresh()
+        if self.last_update_success or isinstance(self.last_exception, ConfigEntryAuthFailed):
+            self._retries = 0
+            return
+        if self._retries >= len(RETRY_DELAYS):
+            _LOGGER.warning("Sync still failing; the next scheduled sync tries again")
+            return
+        delay = RETRY_DELAYS[self._retries]
+        self._retries += 1
+        _LOGGER.info("Sync failed; trying again in %s", delay)
+        self._unsub_retry = async_call_later(self.hass, delay, self._retry)
+
+    @callback
+    def _retry(self, _now: datetime) -> None:
+        self._unsub_retry = None
+        self.hass.async_create_task(self.async_sync(retry=True), "mojelektro_stats sync retry")
+
+    @callback
+    def async_cancel_retry(self) -> None:
+        if self._unsub_retry is not None:
+            self._unsub_retry()
+            self._unsub_retry = None
 
     async def _async_update_data(self) -> None:
         now = dt_util.utcnow()
@@ -100,7 +155,7 @@ class MojElektroDataUpdateCoordinator(DataUpdateCoordinator[None]):
                 return
             options = _routing_to_options(routing)
             if not options:
-                self.last_synced_end[gsrn] = end_date
+                self._advance(gsrn, end_date)
                 return
 
             for chunk_start, chunk_end in _chunk_window(
@@ -136,7 +191,7 @@ class MojElektroDataUpdateCoordinator(DataUpdateCoordinator[None]):
 
                 # Advance per chunk so a failure halfway through a long backfill
                 # preserves progress and the next cycle resumes from here.
-                self.last_synced_end[gsrn] = chunk_end
+                self._advance(gsrn, chunk_end)
 
         if self.usage_points:
             await asyncio.gather(

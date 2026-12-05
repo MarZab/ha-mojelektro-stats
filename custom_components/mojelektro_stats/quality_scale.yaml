@@ -33,7 +33,7 @@ rules:
   integration-owner: todo
   log-when-unavailable: todo
   parallel-updates: todo
-  reauthentication-flow: todo  # raises ConfigEntryAuthFailed, the flow has no reauth step yet
+  reauthentication-flow: done  # an expired token asks for a new one that sees the same meters
   test-coverage: todo
 
   # Gold
@@ -55,7 +55,7 @@ rules:
   entity-translations: todo
   exception-translations: todo
   icon-translations: todo
-  reconfiguration-flow: todo
+  reconfiguration-flow: done  # the API token and the server
   repair-issues: todo
   stale-devices: todo
 

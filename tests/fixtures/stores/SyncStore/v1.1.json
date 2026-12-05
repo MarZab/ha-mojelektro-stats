@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "minor_version": 1,
+  "key": "mojelektro_stats.01JEXAMPLE.sync",
+  "data": {
+    "last_synced_end": {
+      "123456789012345678": "2026-12-04"
+    }
+  }
+}

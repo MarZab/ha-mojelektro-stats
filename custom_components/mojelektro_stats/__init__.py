@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import AsyncExitStack
 from datetime import datetime
 from functools import partial
+import logging
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -14,6 +16,7 @@ import httpx
 from custom_components.mojelektro_stats import (
     _bootstrap,  # noqa: F401  # pyright: ignore[reportUnusedImport]
 )
+from custom_components.mojelektro_stats._kit.remove import async_remove_data
 from custom_components.mojelektro_stats.const import (
     CONF_INFLUXDB,
     CONF_INFLUXDB_API_VERSION,
@@ -21,6 +24,7 @@ from custom_components.mojelektro_stats.const import (
     CONF_INFLUXDB_ORG,
     CONF_INFLUXDB_TOKEN,
     CONF_INFLUXDB_URL,
+    CONF_ROUTING,
     CONF_SERVER,
     CONF_SYNC_ENABLED,
     CONF_SYNC_TIME,
@@ -38,7 +42,14 @@ from custom_components.mojelektro_stats.const import (
 from custom_components.mojelektro_stats.coordinator import MojElektroDataUpdateCoordinator
 from custom_components.mojelektro_stats.dispatcher import Dispatcher
 from custom_components.mojelektro_stats.sinks import InfluxDBSink, Sink, StatisticsSink
+from custom_components.mojelektro_stats.sync_store import (
+    SyncStore,
+    positions_from,
+    sync_store_key,
+)
 from mojelektro_api import MojElektroClient, Server
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _server_from_str(value: str) -> Server:
@@ -50,7 +61,41 @@ def _make_client(token: str, server: Server) -> MojElektroClient:
     return MojElektroClient(token, server=server)
 
 
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Version 1 kept one sink per reading type; version 2 a list of them. Anything else (or a
+    newer version) is refused: the entry stays as it is and Home Assistant shows the error."""
+    if entry.version != 1:
+        return False
+    points = []
+    for point in entry.data.get(CONF_USAGE_POINTS, []):
+        routing: dict[str, list[str]] = {}
+        for name, sinks in (point.get(CONF_ROUTING) or {}).items():
+            if isinstance(sinks, str):
+                routing[name] = [sinks] if sinks else []
+            elif isinstance(sinks, list) and all(isinstance(sink, str) for sink in sinks):
+                routing[name] = list(sinks)
+            else:
+                _LOGGER.error(
+                    "Cannot migrate the routing of %s (%r): delete the integration and add it "
+                    "again",
+                    name,
+                    sinks,
+                )
+                return False
+        points.append({**point, CONF_ROUTING: routing})
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_USAGE_POINTS: points}, version=2
+    )
+    _LOGGER.info("Migrated the entry to version 2")
+    return True
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    # How far each point has synced; a file from a newer release refuses setup (StoreTooNew)
+    # before anything else starts.
+    store = SyncStore(hass, sync_store_key(entry.entry_id))
+    stored: Mapping[str, Any] | None = await store.async_load()
+
     server = _server_from_str(entry.data[CONF_SERVER])
     stack = AsyncExitStack()
     await stack.__aenter__()
@@ -80,7 +125,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         client=client,
         usage_points=entry.data.get(CONF_USAGE_POINTS, []),
         dispatcher=Dispatcher(sinks),
+        last_synced_end=positions_from(stored),
         config_entry=entry,
+        store=store,
+        stored=stored,
     )
     coordinator.runtime_stack = stack
 
@@ -91,8 +139,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # which would keep using the previous api_version. Backfill doesn't touch
     # entry.data, so it won't trigger a spurious reload.
     entry.async_on_unload(entry.add_update_listener(_async_reload_on_update))
+    entry.async_on_unload(coordinator.async_cancel_retry)
 
-    await coordinator.async_config_entry_first_refresh()
+    try:
+        await coordinator.async_config_entry_first_refresh()
+    except BaseException:
+        # Not ready (Home Assistant retries the setup) or the token expired: close the HTTP
+        # clients now, as unload would.
+        hass.data[DOMAIN].pop(entry.entry_id, None)
+        await stack.aclose()
+        raise
 
     # Daily sync at the configured local time (default 06:00), unless turned
     # off. The API publishes prior-day data, so a morning run picks up a
@@ -106,7 +162,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
         @callback
         def _daily_refresh(now: datetime) -> None:
-            hass.async_create_task(coordinator.async_refresh())
+            hass.async_create_task(coordinator.async_sync(), "mojelektro_stats daily sync")
 
         entry.async_on_unload(
             async_track_time_change(
@@ -141,3 +197,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             stack: AsyncExitStack = coordinator.runtime_stack
             await stack.aclose()
     return unloaded
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """The integration was deleted: its sync positions go with it (the statistics and InfluxDB
+    data stay)."""
+    await async_remove_data(hass, entry, entry_stores=[sync_store_key(entry.entry_id)])

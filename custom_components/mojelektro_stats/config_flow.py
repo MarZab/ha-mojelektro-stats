@@ -208,6 +208,27 @@ async def _validate_meter(
         return await client.get_merilno_mesto(identifikator)
 
 
+async def _check_token(
+    hass: HomeAssistant, token: str, server_name: str, usage_points: list[Mapping[str, Any]]
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Errors (and their placeholders) of a new token: it must still see every configured
+    meter, so a token of another account is refused. Without meters there is nothing to ask."""
+    server = _server_from_str(server_name)
+    for point in usage_points:
+        identifikator = str(point[CONF_IDENTIFIKATOR])
+        try:
+            await _validate_meter(hass, token, server, identifikator)
+        except AuthError:
+            return {"base": "invalid_auth"}, {}
+        except NotFoundError:
+            return {"base": "wrong_account"}, {"identifikator": identifikator}
+        except TransportError:
+            return {"base": "cannot_connect"}, {}
+        except MojElektroError:
+            return {"base": "unknown"}, {}
+    return {}, {}
+
+
 def _extract_naziv(payload: MerilnoMesto) -> str:
     return str(payload.get("naziv") or "")
 
@@ -494,6 +515,66 @@ class MojElektroConfigFlow(_FlowStepsMixin, config_entries.ConfigFlow, domain=DO
                     ),
                 }
             ),
+        )
+
+    async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
+        """Moj Elektro refused the token (it expired or was revoked): ask for a new one."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
+        if user_input is not None:
+            token = user_input[CONF_TOKEN]
+            errors, placeholders = await _check_token(
+                self.hass, token, entry.data[CONF_SERVER], entry.data.get(CONF_USAGE_POINTS, [])
+            )
+            if not errors:
+                return self.async_update_reload_and_abort(entry, data_updates={CONF_TOKEN: token})
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=vol.Schema({vol.Required(CONF_TOKEN): _PASSWORD_SELECTOR}),
+            errors=errors,
+            description_placeholders=placeholders,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Another token or server for the same meters (the integration's menu > Reconfigure)."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
+        if user_input is not None:
+            errors, placeholders = await _check_token(
+                self.hass,
+                user_input[CONF_TOKEN],
+                user_input[CONF_SERVER],
+                entry.data.get(CONF_USAGE_POINTS, []),
+            )
+            if not errors:
+                return self.async_update_reload_and_abort(
+                    entry,
+                    data_updates={
+                        CONF_TOKEN: user_input[CONF_TOKEN],
+                        CONF_SERVER: user_input[CONF_SERVER],
+                    },
+                )
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_TOKEN): _PASSWORD_SELECTOR,
+                    vol.Required(CONF_SERVER, default=entry.data[CONF_SERVER]): vol.In(
+                        [SERVER_PROD, SERVER_TEST]
+                    ),
+                }
+            ),
+            errors=errors,
+            description_placeholders=placeholders,
         )
 
     async def _after_configure_point(self) -> ConfigFlowResult:

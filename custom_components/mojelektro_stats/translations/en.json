@@ -81,6 +81,21 @@
           "username": "InfluxDB username from the add-on's logins.",
           "password": "InfluxDB password for that user."
         }
+      },
+      "reauth_confirm": {
+        "title": "New Moj Elektro API token",
+        "description": "Moj Elektro no longer accepts the API token. Enter a new one (mojelektro.si, Account → API).",
+        "data": {
+          "api_token": "API token"
+        }
+      },
+      "reconfigure": {
+        "title": "Moj Elektro connection",
+        "description": "Change the API token or the server. The new token must see the same meters.",
+        "data": {
+          "api_token": "API token",
+          "server": "Server"
+        }
       }
     },
     "error": {
@@ -92,10 +107,15 @@
       "invalid_influx_auth": "Invalid InfluxDB token",
       "cannot_connect_influx": "Cannot reach InfluxDB",
       "unknown_database": "Database not found on the InfluxDB server",
-      "unknown_influx": "Unexpected InfluxDB error"
+      "unknown_influx": "Unexpected InfluxDB error",
+      "wrong_account": "This token does not see the meter {identifikator}: use a token of the account the meter belongs to"
     },
     "create_entry": {
       "influxdb_verified": "InfluxDB connection verified. Found {count} existing data points."
+    },
+    "abort": {
+      "reauth_successful": "The new token works; syncing goes on.",
+      "reconfigure_successful": "Saved; the integration was reloaded."
     }
   },
   "options": {
@@ -218,6 +238,11 @@
         "statistics": "Statistics",
         "influxdb": "InfluxDB"
       }
+    }
+  },
+  "exceptions": {
+    "store_too_new": {
+      "message": "{name} was saved by a newer release of the integration (version {version}): install that release again, or restore a backup."
     }
   }
 }

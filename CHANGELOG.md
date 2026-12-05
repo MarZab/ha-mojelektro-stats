@@ -4,6 +4,18 @@ All notable changes to the Moj Elektro Stats integration. Versions follow [SemVe
 
 ## Unreleased
 
+### Fixed
+
+- **Every restart re-imported the last week.** How far each meter has synced is now saved (`.storage/mojelektro_stats.<entry>.sync`), so a restart, a reload or an options change goes on from there. Before, each one fetched and re-imported the last `backfill_days`, and a Home Assistant outage longer than that left a gap that was never fetched. The first start after updating still backfills once.
+- **An expired token needed the integration deleted and added again.** Home Assistant now asks for a new token (Settings > Devices & services > Moj Elektro Stats > Reconfigure needed). The new token must see the same meters.
+- **A failed daily sync waited a whole day.** It is tried again after 15 minutes, then 30 minutes, 1, 2 and 4 hours. The outage is logged once, and once again when it ends.
+- **An entry from before version 2 did not load** ("Migration handler not found"). It is migrated: a single sink per reading type becomes a list.
+- When the first sync failed at startup, the HTTP clients stayed open until Home Assistant tried again.
+
+### Added
+
+- **Reconfigure** (the integration's menu): change the API token or the server without adding the integration again.
+
 ### Changed
 
 - **Home Assistant 2026.12 or newer.** The integration passes its config entry to its coordinator explicitly, as Home Assistant 2026.12 requires.
