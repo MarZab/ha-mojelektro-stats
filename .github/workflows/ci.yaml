@@ -28,29 +28,6 @@ jobs:
       - run: mise run setup -- --locked
       - run: mise run check  # with the component's own check:<name> tasks
 
-  # Every task is a Python file with a shebang (tools/kit/, the component's tools/tasks/), which
-  # mise reads on Windows: the task list loads, lint runs, and the release task shows the version.
-  # The kit's files are checked by their hashes (kit:status, tests/kit/test_kit.py): on a Windows
-  # checkout too.
-  windows:
-    runs-on: windows-latest
-    env:
-      UV_LOCKED: "1"
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-      - run: mise run setup
-      - run: mise tasks
-      - run: mise run lint
-      - run: mise run release
-      - run: mise run kit:status
-      - run: mise run test -- tests/kit/test_kit.py
-
   # The tests on the oldest Home Assistant hacs.json claims (nothing is committed; passes at once
   # when that is the release the tests run on). Newer releases: next-home-assistant.yaml, weekly.
   minimum:

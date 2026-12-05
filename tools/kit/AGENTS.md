@@ -693,7 +693,9 @@ More: https://marzab.github.io/ha-integration-kit/testing/
 - The release workflow runs CI on the tag, builds `<domain>.zip` with read access only, and
   publishes the GitHub release in a separate job that runs nothing else.
 - Extras and version stamps are in `[tool.kit.release]` in `pyproject.toml`.
-- CI's Windows job checks the kit files' hashes with `kit:status` and `tests/kit/test_kit.py`.
+- There is no Windows job: Home Assistant's test dependencies do not all build on Windows. The
+  kit's own CI runs a generated component's tasks there (setup, `mise tasks`, lint, release,
+  `kit:status`).
 - `.gitattributes` keeps text files LF in every checkout.
 - Actions are pinned by commit, except hassfest and the HACS action, which follow their
   branches. zizmor audits the workflows in `mise run lint`.

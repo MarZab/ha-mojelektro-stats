@@ -1,6 +1,6 @@
 {
   "files": {
-    ".github/workflows/ci.yaml": "0c163677f00edcdb",
+    ".github/workflows/ci.yaml": "719c5c4dbfb929e5",
     ".github/workflows/next-home-assistant.yaml": "d8116eb1d9ddf6ff",
     ".github/workflows/release.yaml": "7a304aefed894b17",
     "custom_components/{domain}/_kit/__init__.py": "e85057fddd1a57b0",
@@ -120,7 +120,7 @@
     "tests/kit/test_store.py": "434a1a388ccf8a0e",
     "tests/kit/test_websocket.py": "9f600fee24f2de79",
     "tools/kit/.ruff.toml": "a8c013273e03de4a",
-    "tools/kit/AGENTS.md": "259d81f2917181c8",
+    "tools/kit/AGENTS.md": "9d88af72aa923ed6",
     "tools/kit/check": "2f25249826f15192",
     "tools/kit/clean": "a9201488797d8f32",
     "tools/kit/compose.yaml": "49981f629b98e816",
