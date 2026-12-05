@@ -1,0 +1,7 @@
+#!/usr/bin/env -S uv run --no-project --quiet python
+# MISE description="Install the dev tools; test installs the rest on first use"
+# From ha-integration-kit: `mise run kit:update` rewrites this file.
+import subprocess
+import sys
+
+sys.exit(subprocess.call(["uv", "sync", *sys.argv[1:]]))

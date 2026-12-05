@@ -45,7 +45,7 @@ The integration writes its data as Home Assistant **long-term statistics** (stat
 | Path | Purpose |
 |------|---------|
 | `custom_components/mojelektro_stats/` | **The product** — HACS integration + vendored API client |
-| `tests/`, `tools/` (CLI, scripts, mise tasks), `docker/`, `docs/` | Developer tooling — not shipped to HA users |
+| `tests/`, `tools/` (CLI, scripts, mise tasks), `docs/` | Developer tooling — not shipped to HA users |
 
 ## Development
 

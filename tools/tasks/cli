@@ -1,4 +1,16 @@
-#!/usr/bin/env bash
-#MISE description="Run the repo-local Moj Elektro CLI (mise run cli -- info 4-xxx)"
-set -euo pipefail
-PYTHONPATH="tools${PYTHONPATH:+:$PYTHONPATH}" exec uv run python -m cli "$@"
+#!/usr/bin/env -S uv run --no-project --quiet python
+# MISE description="Run the repo-local Moj Elektro CLI (-- info 4-xxx)"
+"""The repository's Moj Elektro CLI (tools/cli), for debugging the API: mise run cli -- --help.
+Not part of the integration. Its dependencies are in the test group of pyproject.toml."""
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+# The CLI (tools/cli) and the vendored API client import as top-level packages
+paths = ["tools", "custom_components/mojelektro_stats/lib", os.environ.get("PYTHONPATH")]
+env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, paths))}
+command = ["uv", "run", "--group", "test", "python", "-m", "cli", *sys.argv[1:]]
+sys.exit(subprocess.run(command, cwd=ROOT, env=env, check=False).returncode)

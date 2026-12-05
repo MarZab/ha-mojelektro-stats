@@ -7,8 +7,8 @@ Already-set environment variables win over the file.
 
 from __future__ import annotations
 
-import os
 from collections.abc import MutableMapping
+import os
 from pathlib import Path
 
 USAGE_POINT_ENVVAR = "MOJELEKTRO_USAGE_POINT"

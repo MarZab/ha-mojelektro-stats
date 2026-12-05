@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import pytest
 from homeassistant.util.unit_conversion import (
     EnergyConverter,
     PowerConverter,
     ReactiveEnergyConverter,
     ReactivePowerConverter,
 )
+import pytest
 
 from custom_components.mojelektro_stats._naming import slug_reading_type, unit, unit_class
 from mojelektro_api import KNOWN_READING_TYPES

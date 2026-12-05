@@ -1,0 +1,11 @@
+#!/usr/bin/env -S uv run --no-project --quiet python
+# MISE description="Start the dev Home Assistant (port DEV_PORT, default 8123)"
+# From ha-integration-kit: `mise run kit:update` rewrites this file. The task is
+# kit.py's "dev:up" (tools/kit/scripts/kit.py); arguments after `--` go to it.
+from pathlib import Path
+import sys
+
+sys.path[0] = str(Path(__file__).resolve().parents[1] / "scripts")
+import kit  # noqa: E402
+
+sys.exit(kit.main(["dev:up", *sys.argv[1:]]))

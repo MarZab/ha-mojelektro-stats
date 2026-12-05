@@ -1,0 +1,20 @@
+# From ha-integration-kit. The dev Home Assistant for trying the integration by hand.
+# Paths are relative to the repository root (tools/kit/scripts/devenv.py sets --project-directory).
+# Start it with `mise run dev:up` (sets HA_VERSION to the Home Assistant the tests run on).
+#
+# http://localhost:8123 (DEV_PORT) - `mise run dev:token` onboards it as dev/dev.
+# The integration is mounted read-only; `mise run install` (or dev:restart) picks up edits.
+
+name: ${DOMAIN:?run through mise}-dev
+
+services:
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:${HA_VERSION:?start through mise run dev:up}
+    restart: unless-stopped
+    environment:
+      - TZ=${DEV_TZ:-UTC}
+    volumes:
+      - ./.dev/ha-config:/config
+      - ./custom_components/${DOMAIN}:/config/custom_components/${DOMAIN}:ro
+    ports:
+      - "${DEV_PORT:-8123}:8123"

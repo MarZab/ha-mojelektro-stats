@@ -1,0 +1,36 @@
+# Additions to the kit's dev Home Assistant (tools/kit/compose.yaml): an InfluxDB v2 to send
+# readings to. Paths are relative to the repository root.
+#
+# InfluxDB at http://localhost:8086 (admin / mojelektro-admin, org `home`, bucket `elektro`,
+# token `dev-influxdb-token`); the config flow's InfluxDB step is filled in from the
+# MOJELEKTRO_INFLUXDB_* variables below.
+
+services:
+  homeassistant:
+    environment:
+      - MOJELEKTRO_INFLUXDB_URL=http://influxdb:8086
+      - MOJELEKTRO_INFLUXDB_ORG=home
+      - MOJELEKTRO_INFLUXDB_BUCKET=elektro
+      - MOJELEKTRO_INFLUXDB_TOKEN=dev-influxdb-token
+    depends_on:
+      - influxdb
+
+  influxdb:
+    image: influxdb:2.9.1-alpine
+    restart: unless-stopped
+    environment:
+      - DOCKER_INFLUXDB_INIT_MODE=setup
+      - DOCKER_INFLUXDB_INIT_USERNAME=admin
+      - DOCKER_INFLUXDB_INIT_PASSWORD=mojelektro-admin
+      - DOCKER_INFLUXDB_INIT_ORG=home
+      - DOCKER_INFLUXDB_INIT_BUCKET=elektro
+      - DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=dev-influxdb-token
+    ports:
+      - "8086:8086"
+    volumes:
+      - influxdb-data:/var/lib/influxdb2
+      - influxdb-config:/etc/influxdb2
+
+volumes:
+  influxdb-data:
+  influxdb-config:

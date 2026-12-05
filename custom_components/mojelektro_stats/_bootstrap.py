@@ -7,8 +7,8 @@ importing this package's __init__ first, so any module that imports
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
+import sys
 
 _LIB_DIR = Path(__file__).resolve().parent / "lib"
 _PATH = str(_LIB_DIR)

@@ -1,6 +1,6 @@
 {
   "name": "Moj Elektro Stats",
-  "homeassistant": "2026.11.0",
+  "homeassistant": "2026.12.0",
   "render_readme": true,
   "country": "SI"
 }

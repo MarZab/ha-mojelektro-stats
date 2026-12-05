@@ -1,0 +1,31 @@
+# From ha-integration-kit: `mise run kit:update` rewrites this file.
+name: next home assistant
+
+# Weekly, and by hand: the tests on the newest Home Assistant release and beta
+# (`mise run kit:ha -- stable|beta --trial`; nothing is committed). A failure is an early
+# warning, not a broken main: move with `mise run kit:ha -- <version>` once it is released.
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [stable, beta]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - run: mise run setup
+      - env:
+          CHANNEL: ${{ matrix.channel }}
+        run: mise run kit:ha -- "$CHANNEL" --trial

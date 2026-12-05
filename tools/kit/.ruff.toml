@@ -1,0 +1,20 @@
+# From ha-integration-kit: `mise run kit:update` rewrites this file.
+# The component's ruff.toml extends it. Paths here are relative to this folder (tools/kit/).
+target-version = "py314"
+# Its cache at the repository root, not here.
+cache-dir = "../../.ruff_cache"
+line-length = 100
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "ASYNC", "RUF", "PT", "T20", "LOG", "G"]
+
+[lint.isort]
+known-first-party = ["custom_components", "tests"]
+force-sort-within-sections = true
+combine-as-imports = true
+
+[lint.per-file-ignores]
+# Tests check files directly, also inside async tests
+"../../tests/**" = ["ASYNC240"]
+# Command-line scripts print their output
+"../../tools/**" = ["T20"]

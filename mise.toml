@@ -1,18 +1,34 @@
-# Developer tooling for the Moj Elektro Stats HACS integration.
+# From ha-integration-kit (.copier-answers.yml): `mise run kit:update` rewrites this file.
 #
-#   mise install        # Python + uv at the pinned versions
-#   mise run setup      # uv sync (dev dependencies into .venv)
-#   mise tasks          # list everything
+#   mise install       Python, uv and node at the pinned versions
+#   mise run setup     install the dev dependencies
+#   mise tasks         list every task
 #
-# Tasks are executable scripts under tools/tasks/ — one file per task,
-# directories become namespaces (tools/tasks/dev/up -> `mise run dev:up`).
+# The kit's tasks are the Python files in tools/kit/ (a shebang, so they run on Windows too:
+# mise reads it there); this component's own go in tools/tasks/ (kept by kit updates).
+
+# File tasks with `# MISE` headers (the form ruff's formatter keeps) need this mise or newer.
+min_version = "2026.8.13"
 
 [tools]
 python = "3.14"
-uv = "latest"
+uv = "0.13.6"
 
-[shell_alias]
-mr = "mise run"
+[env]
+# Our own .venv, also when checked out inside another mise project that points uv elsewhere; an
+# UV_PROJECT_ENVIRONMENT exported before mise runs wins (a sandbox or container sharing this folder
+# with another system keeps its own venv instead of rebuilding this one).
+UV_PROJECT_ENVIRONMENT = "{{ get_env(name='UV_PROJECT_ENVIRONMENT', default=config_root ~ '/.venv') }}"
+# Python reads files and git's output as UTF-8 on Windows too.
+PYTHONUTF8 = "1"
+DOMAIN = "mojelektro_stats"
+# The dev Home Assistant (mise run dev:up); another port for a second component's dev HA.
+DEV_PORT = "8127"  # mojelektro_stats: shoebox 8123, babylog 8124, entia 8125, agenda 8126
+# Its time zone (default UTC), and another Home Assistant than the tests' (default: uv.lock's).
+DEV_TZ = "Europe/Ljubljana"
+# DEV_HA_VERSION = "2026.12.0"
 
 [task_config]
-includes = ["tools/tasks", "tools/sandbox"]
+# Folders of file tasks: each executable file is a task, its folder the prefix (tools/kit/dev/up
+# is dev:up). tools/kit/ is the kit's; tools/tasks/ this component's own (see tools/README.md).
+includes = ["tools/kit", "tools/tasks"]

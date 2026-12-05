@@ -1,0 +1,12 @@
+#!/usr/bin/env -S uv run --no-project --quiet python
+# MISE description="Lint, types and tests with coverage (what CI runs)"
+# MISE depends=["lint", "type"]
+# From ha-integration-kit: `mise run kit:update` rewrites this file. The task is
+# kit.py's "check" (tools/kit/scripts/kit.py); arguments after `--` go to it.
+from pathlib import Path
+import sys
+
+sys.path[0] = str(Path(__file__).resolve().parents[0] / "scripts")
+import kit  # noqa: E402
+
+sys.exit(kit.main(["check", *sys.argv[1:]]))

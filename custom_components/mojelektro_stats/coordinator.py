@@ -15,12 +15,13 @@ completes without errors — so retries are idempotent.
 from __future__ import annotations
 
 import asyncio
-import logging
 from collections.abc import Iterator, Mapping
 from contextlib import AsyncExitStack
 from datetime import date, timedelta
+import logging
 from typing import Any, Final
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -64,10 +65,13 @@ class MojElektroDataUpdateCoordinator(DataUpdateCoordinator[None]):
         dispatcher: Dispatcher,
         last_synced_end: Mapping[str, date] | None = None,
         backfill_days: int = DEFAULT_BACKFILL_DAYS,
+        config_entry: ConfigEntry | None = None,
     ) -> None:
         super().__init__(
             hass,
             _LOGGER,
+            # Explicitly: Home Assistant no longer looks it up from the context.
+            config_entry=config_entry,
             name=DOMAIN,
             # No relative interval: refreshes are driven by a fixed 06:00 local
             # wall-clock trigger registered in async_setup_entry.

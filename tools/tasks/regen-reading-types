@@ -1,5 +1,17 @@
-#!/usr/bin/env bash
-#MISE description="Regenerate reading_types.py from the catalog cassette"
-set -euo pipefail
-uv run python tools/scripts/regen-reading-types.py
-uv run ruff format custom_components/mojelektro_stats/lib/mojelektro_api/reading_types.py
+#!/usr/bin/env -S uv run --no-project --quiet python
+# MISE description="Regenerate reading_types.py from the catalog cassette"
+"""Writes the vendored client's reading_types.py from the recorded /reading-type catalog
+(tools/scripts/regen-reading-types.py), then formats it."""
+
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+TARGET = "custom_components/mojelektro_stats/lib/mojelektro_api/reading_types.py"
+for command in (
+    ["uv", "run", "python", "tools/scripts/regen-reading-types.py"],
+    ["uv", "run", "ruff", "format", TARGET],
+):
+    if subprocess.run(command, cwd=ROOT, check=False).returncode:
+        sys.exit(1)

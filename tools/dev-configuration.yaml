@@ -1,0 +1,12 @@
+# The dev Home Assistant's first configuration.yaml (mise run dev:up; it keeps its own after
+# that: delete .dev/ for a new one). The integration loads through its config flow.
+homeassistant:
+  country: SI  # without one, Settings shows a repair
+  time_zone: Europe/Ljubljana
+
+logger:
+  default: warning
+  logs:
+    # Fetch and dispatch activity: mise run dev:logs
+    custom_components.mojelektro_stats: debug
+    mojelektro_api: debug

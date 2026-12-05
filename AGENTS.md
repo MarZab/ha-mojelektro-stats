@@ -14,8 +14,8 @@ Everything else in the repo is **developer tooling**:
 | `tools/cli/` | Local CLI for API debugging |
 | `tests/` | pytest (lib, CLI, integration) |
 | `tools/scripts/` | Catalog regeneration, version bumps |
-| `tools/tasks/` | mise task scripts — `mise.toml` pins Python + uv |
-| `docker/` | Local HA + InfluxDB dev stack |
+| `tools/tasks/` | this repository's own mise tasks |
+| `tools/kit/`, `tests/kit/`, `_kit/` | ha-integration-kit's files: `mise run kit:update` changes them, never by hand (`tools/kit/AGENTS.md`) |
 | `docs/` | Specs, ai-rules, contributor docs |
 | `pyproject.toml` | Dev-tool config only (`uv sync`, ruff, mypy, pytest) — not published |
 
@@ -51,25 +51,25 @@ Read the one relevant file in [`docs/ai-rules/`](docs/ai-rules/) before editing:
 ## Quick commands (development)
 
 ```bash
-mise run check                 # ruff + mypy + pyright + pytest
+mise run check                 # ruff + mypy + pytest (what CI runs)
 mise run test                  # pytest only
 mise run lint                  # ruff check + format
-mise run dev:up                # docker compose (HA + InfluxDB)
+mise run dev:up                # dev Home Assistant + InfluxDB
 mise run regen-reading-types   # refresh vendored reading-type catalog
 mise run cli -- types          # run repo-local CLI
 ```
 
-Tasks are scripts in `tools/tasks/` (`mise tasks` lists them).
+The kit's tasks are in `tools/kit/`, this repository's own in `tools/tasks/` (`mise tasks` lists them).
 
 ## Hard rules
 
 1. **The vendored lib never imports `homeassistant`** or any HA-specific module.
 2. **Never log the API token** at any level. Tests verify it never appears in log output.
 3. **No retries inside the lib.** The HA coordinator and dev CLI handle retry policy.
-4. **All new code is typed.** `mypy --strict` and `pyright` must pass.
+4. **All new code is typed.** `mypy --strict` must pass.
 5. **All new code has tests.** Lib → `tests/lib/`; integration → `tests/ha/`.
 6. **No live API calls in CI.** VCR cassettes or mocks only.
-7. **Version truth:** `custom_components/mojelektro_stats/lib/mojelektro_api/__about__.py` + matching `manifest.json` `"version"`. Bump both in lockstep with `mise run release` (it refuses mismatched files).
+7. **Version truth:** `custom_components/mojelektro_stats/lib/mojelektro_api/__about__.py` + matching `manifest.json` `"version"`. `mise run release` writes both (`[tool.kit.release] stamp` in `pyproject.toml`).
 8. **Reading-type catalog** is hardcoded in `lib/mojelektro_api/reading_types.py`. Regenerate with `mise run regen-reading-types`.
 
 ## What not to do without checking with the human

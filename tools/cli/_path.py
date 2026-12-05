@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
+import sys
 
 _LIB_DIR = Path(__file__).resolve().parents[2] / "custom_components" / "mojelektro_stats" / "lib"
 _PATH = str(_LIB_DIR)

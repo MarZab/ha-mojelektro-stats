@@ -17,13 +17,13 @@ re-enter the InfluxDB token via the OptionsFlow.
 
 from __future__ import annotations
 
-import logging
 from datetime import date, datetime, time
+import logging
 from typing import Final, cast
 
-import httpx
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.util import dt as dt_util
+import httpx
 
 from custom_components.mojelektro_stats import (
     _bootstrap,  # noqa: F401  # pyright: ignore[reportUnusedImport]
@@ -221,7 +221,7 @@ class InfluxDBSink:
                 continue
             try:
                 value = round(float(raw_value), 4)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 continue
             unix_s = int(dt_util.as_utc(ts).timestamp())
             tags = [

@@ -5,11 +5,11 @@ from datetime import datetime
 from functools import partial
 from typing import Any
 
-import httpx
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.util import dt as dt_util
+import httpx
 
 from custom_components.mojelektro_stats import (
     _bootstrap,  # noqa: F401  # pyright: ignore[reportUnusedImport]
@@ -80,8 +80,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         client=client,
         usage_points=entry.data.get(CONF_USAGE_POINTS, []),
         dispatcher=Dispatcher(sinks),
+        config_entry=entry,
     )
-    coordinator.config_entry = entry
     coordinator.runtime_stack = stack
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator

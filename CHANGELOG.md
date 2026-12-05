@@ -2,6 +2,15 @@
 
 All notable changes to the Moj Elektro Stats integration. Versions follow [SemVer](https://semver.org); pre-releases (`X.Y.ZbN`, `X.Y.ZrcN`) go to the HACS beta channel.
 
+## Unreleased
+
+### Changed
+
+- **Home Assistant 2026.12 or newer.** The integration passes its config entry to its coordinator explicitly, as Home Assistant 2026.12 requires.
+- **Diagnostics.** Download diagnostics (the integration's page) shows the entry and how far each meter has synced, with the API token, the meters' identifiers and names, and the InfluxDB credentials hidden.
+- **The API token is a password field** in the config flow.
+- The developer tooling comes from [ha-integration-kit](https://marzab.github.io/ha-integration-kit/): the same tasks (`mise run check`, `dev:up`, `release`), and the dev Home Assistant runs on port 8127 with InfluxDB.
+
 ## 1.1.0
 
 ### Fixed

@@ -1,26 +1,20 @@
-line-length = 100
-target-version = "py312"
+# The template's rules (tools/kit/.ruff.toml, updated with the template), and this component's own
+# additions below. Add, don't replace: `ignore = [...]` and `[lint.extend-per-file-ignores]`, with
+# the reason next to each.
+extend = "tools/kit/.ruff.toml"
 
 [lint]
-select = [
-  "E", "F", "W",
-  "I",
-  "B",
-  "UP",
-  "SIM",
-  "ASYNC",
-  "RUF",
-  "TID",
-  "T20",
-  "PT",
-]
-ignore = []
-
-[lint.per-file-ignores]
-"tests/**" = ["T20", "PT017"]
-"tools/cli/**" = ["T20", "B008"]
-"tools/scripts/**" = ["T20"]
-"custom_components/mojelektro_stats/lib/mojelektro_api/_generated/**" = ["E", "F", "W", "I", "B", "UP", "SIM", "ASYNC", "RUF", "TID", "T20"]
+# Imports between the integration, its vendored client and the repository's CLI
+extend-select = ["TID"]
 
 [lint.isort]
-known-first-party = ["mojelektro_api", "cli", "custom_components"]
+# The vendored client (custom_components/mojelektro_stats/lib) and the CLI (tools/cli) are ours
+known-first-party = ["custom_components", "tests", "mojelektro_api", "cli"]
+
+[lint.extend-per-file-ignores]
+# The CLI prints, and typer reads its options from argument defaults
+"tools/cli/**" = ["T20", "B008"]
+# pytest's caplog is checked after the call on purpose
+"tests/**" = ["PT017"]
+# Generated from the API's catalog (mise run regen-reading-types)
+"custom_components/mojelektro_stats/lib/mojelektro_api/_generated/**" = ["E", "F", "W", "I", "B", "UP", "SIM", "ASYNC", "RUF", "TID", "T20"]

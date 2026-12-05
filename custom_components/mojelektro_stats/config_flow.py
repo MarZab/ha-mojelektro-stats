@@ -24,14 +24,12 @@ OptionsFlow:
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from datetime import date, datetime
 from functools import partial
+import os
 from typing import TYPE_CHECKING, Any, Final, cast
 
-import httpx
-import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.core import HomeAssistant, callback
@@ -48,6 +46,8 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
     TimeSelector,  # pyright: ignore[reportUnknownVariableType]
 )
+import httpx
+import voluptuous as vol
 
 from custom_components.mojelektro_stats import (
     _bootstrap,  # noqa: F401  # pyright: ignore[reportUnusedImport]
@@ -488,7 +488,7 @@ class MojElektroConfigFlow(_FlowStepsMixin, config_entries.ConfigFlow, domain=DO
             step_id="user",
             data_schema=vol.Schema(
                 {
-                    vol.Required(CONF_TOKEN): str,
+                    vol.Required(CONF_TOKEN): _PASSWORD_SELECTOR,
                     vol.Required(CONF_SERVER, default=SERVER_PROD): vol.In(
                         [SERVER_PROD, SERVER_TEST]
                     ),
@@ -662,7 +662,7 @@ def _parse_date(value: str | date) -> date | None:
         return value
     try:
         return datetime.fromisoformat(value).date()
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 

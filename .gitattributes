@@ -1,0 +1,16 @@
+# From ha-integration-kit: `mise run kit:update` rewrites this file (add your own lines below).
+# LF in every checkout, Windows too: the kit's files are checked by their hashes (.kit-lock.json,
+# tests/kit/test_kit.py, mise run kit:status), and a CRLF checkout (core.autocrlf=true) would
+# change them all.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.zip binary
+*.db binary

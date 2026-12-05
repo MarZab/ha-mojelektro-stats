@@ -1,0 +1,7 @@
+# ha-integration-kit's settings for this component. It is this component's own file:
+# kit updates read it and keep it.
+#
+# features: the kit's parts it uses: panel, websocket, actions, database, grants, assist,
+# entities, http, cards, connection, dev, next_ha. Add one, then `mise run kit:update` writes its kit files. Features are not
+# removed: the update warns about kit files the component's code does not use.
+features = ["connection", "dev", "next_ha"]

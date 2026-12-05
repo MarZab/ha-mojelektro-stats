@@ -10,7 +10,7 @@ Python 3.14, the version the latest Home Assistant requires (pinned in `.python-
 
 - **Package + lock**: `uv`. `uv sync` to install dev deps, `uv add --dev <pkg>` to add dev deps. This repo is not published to PyPI (`[tool.uv] package = false`).
 - **Lint + format**: `ruff` (single tool, no `black`/`isort`/`flake8`).
-- **Types**: `mypy --strict` + `pyright` (second opinion in CI).
+- **Types**: `mypy --strict`.
 
 Do not introduce `pip`, `pip-tools`, `poetry`, `pdm`, `setuptools`, `tox`. We have one chain.
 

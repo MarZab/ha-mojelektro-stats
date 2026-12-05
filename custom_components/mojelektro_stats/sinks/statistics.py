@@ -25,9 +25,9 @@ cumulative meter total). Both need different handling:
 
 from __future__ import annotations
 
-import logging
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
+import logging
 from typing import Final
 from zoneinfo import ZoneInfo
 
@@ -338,7 +338,7 @@ def _sum_before_first_hour(
         if stat_row is None:
             return 0.0, None
         start_ts, last_sum = stat_row
-        if last_sum is None:
+        if last_sum is None or start_ts is None:
             return 0.0, None
         return float(last_sum), datetime.fromtimestamp(start_ts, tz=dt_util.UTC)
 
@@ -357,5 +357,5 @@ def _parse_value(value: str | None) -> float | None:
         return None
     try:
         return float(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None

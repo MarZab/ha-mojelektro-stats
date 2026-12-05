@@ -1,0 +1,207 @@
+"""Move the tests and the dev Home Assistant to another Home Assistant release.
+
+Usage: ha_upgrade.py <version> [--min <version>] [copier update arguments, e.g. --vcs-ref main]
+       ha_upgrade.py <version> --trial
+
+<version> is a release, or `stable` / `beta` for the newest one (beta: a beta when one is newer),
+or `minimum` for hacs.json's homeassistant (the oldest release the integration claims to support).
+
+Checks pytest-homeassistant <version> is published, reads the home-assistant-frontend that
+release's frontend integration requires, and runs `mise run kit:update` with ha_version
+(and frontend_version, and min_ha_version with --min, also written to hacs.json). Then locks and
+lists every pin of this component that the new Home Assistant pins differently
+(tests/kit/test_kit.py::test_pins_match_home_assistant): fix those in pyproject.toml.
+
+--trial (CI: `minimum` on every push, `stable` and `beta` weekly): no template update; the
+pins in pyproject.toml are set for the run (the test group's other exact pins, except the
+integration's own requirements, take what that Home Assistant allows), the tests run (mise run
+test), and pyproject.toml and uv.lock are put back.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+from urllib.error import HTTPError
+from urllib.request import urlopen
+
+PYPI = "https://pypi.org/pypi/pytest-homeassistant/{}/json"
+RELEASES = "https://pypi.org/pypi/pytest-homeassistant/json"
+VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:b(\d+))?")
+FRONTEND = (
+    "https://raw.githubusercontent.com/home-assistant/core/{}/homeassistant/components/frontend/"
+    "manifest.json"
+)
+
+
+def published(version: str) -> bool:
+    try:
+        with urlopen(PYPI.format(version), timeout=30):
+            return True
+    except HTTPError as err:
+        if err.code == 404:
+            return False
+        raise
+
+
+def _order(version: str) -> tuple[int, ...]:
+    found = VERSION.fullmatch(version)
+    assert found
+    year, month, patch, beta = found.groups()
+    return (int(year), int(month), int(patch), int(beta) if beta else 1 << 30)
+
+
+def newest(channel: str) -> str:
+    """The newest pytest-homeassistant: a release (stable), or a release or beta (beta)."""
+    with urlopen(RELEASES, timeout=30) as response:
+        releases: dict[str, list[object]] = json.load(response)["releases"]
+    versions = [
+        v
+        for v, files in releases.items()
+        if files and VERSION.fullmatch(v) and (channel == "beta" or "b" not in v)
+    ]
+    return max(versions, key=_order)
+
+
+def set_pins(pins: dict[str, str]) -> None:
+    pyproject = Path("pyproject.toml")
+    text = pyproject.read_text()
+    for name, version in pins.items():
+        text = re.sub(rf'"{re.escape(name)}==[^"]*"', f'"{name}=={version}"', text)
+    pyproject.write_text(text)
+
+
+def relax_pins(keep: set[str]) -> list[str]:
+    """For a trial: the test group's other exact pins (the Home Assistant integrations' own
+    requirements a component's tests load, such as hassil) without their version, so uv takes
+    what that Home Assistant allows. The integration's own requirements (manifest.json) and
+    `keep` stay exact. Returns the relaxed names."""
+    manifests = list(Path("custom_components").glob("*/manifest.json"))
+    own = {
+        r.split("==")[0].lower()
+        for m in manifests
+        for r in json.loads(m.read_text()).get("requirements", [])
+    }
+    pyproject = Path("pyproject.toml")
+    text = pyproject.read_text()
+    relaxed = []
+
+    def relax(match: re.Match[str]) -> str:
+        name = match.group(1)
+        if name.lower() in own or name in keep:
+            return match.group(0)
+        relaxed.append(name)
+        return f'"{name}"'
+
+    start = text.find("test = [")
+    end = text.find("]", start)
+    if start < 0:
+        return relaxed
+    group = re.sub(r'"([A-Za-z0-9_.\-]+)==[^"]*"', relax, text[start:end])
+    pyproject.write_text(text[:start] + group + text[end:])
+    return relaxed
+
+
+def tested() -> str | None:
+    """The pytest-homeassistant version pyproject.toml pins (the release the tests run on)."""
+    found = re.search(r'"pytest-homeassistant==([^"]+)"', Path("pyproject.toml").read_text())
+    return found.group(1) if found else None
+
+
+def hacs_minimum() -> str:
+    hacs = Path("hacs.json")
+    minimum = json.loads(hacs.read_text()).get("homeassistant") if hacs.is_file() else None
+    if not minimum:
+        raise SystemExit("hacs.json has no homeassistant minimum")
+    return str(minimum)
+
+
+def trial(version: str, panel: bool) -> int:
+    """The tests on `version`, with pyproject.toml and uv.lock put back afterwards."""
+    if version == tested():
+        print(f"The tests already run on Home Assistant {version}")
+        return 0
+    pins = {"pytest-homeassistant": version}
+    if panel:
+        pins["home-assistant-frontend"] = frontend_of(version)
+    saved = {f: Path(f).read_bytes() for f in ("pyproject.toml", "uv.lock") if Path(f).is_file()}
+    try:
+        set_pins(pins)
+        relaxed = relax_pins(set(pins))
+        print(f"Home Assistant {version}: {pins}", flush=True)
+        if relaxed:
+            print(f"as that Home Assistant allows: {', '.join(relaxed)}", flush=True)
+        lock = subprocess.run(["uv", "lock", "--prerelease", "allow"], check=False)
+        if lock.returncode:
+            print(
+                f"uv lock failed: a pin in pyproject.toml conflicts with Home Assistant {version}"
+            )
+            return 1
+        tests = subprocess.run(["mise", "run", "test", "--", "-q", "--no-header"], check=False)
+        result = "pass" if not tests.returncode else "fail"
+        print(f"\nThe tests {result} on Home Assistant {version}")
+        return tests.returncode
+    finally:
+        for name, data in saved.items():
+            Path(name).write_bytes(data)
+
+
+def frontend_of(version: str) -> str:
+    with urlopen(FRONTEND.format(version), timeout=30) as response:
+        requirements: list[str] = json.load(response)["requirements"]
+    return next(r.split("==")[1] for r in requirements if r.startswith("home-assistant-frontend=="))
+
+
+def set_hacs_minimum(minimum: str) -> None:
+    hacs = Path("hacs.json")
+    if hacs.is_file():
+        text = re.sub(r'("homeassistant":\s*")[^"]*(")', rf"\g<1>{minimum}\g<2>", hacs.read_text())
+        hacs.write_text(text)
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0].startswith("-"):
+        print(__doc__, file=sys.stderr)
+        return 2
+    version, rest = argv[0], [a for a in argv[1:] if a != "--"]
+    minimum = None
+    if "--min" in rest:
+        i = rest.index("--min")
+        minimum, rest = rest[i + 1], rest[:i] + rest[i + 2 :]
+    if version in ("stable", "beta"):
+        version = newest(version)
+    elif version == "minimum":
+        version = hacs_minimum()
+    if not published(version):
+        print(f"pytest-homeassistant {version} is not on PyPI (yet)", file=sys.stderr)
+        return 1
+    answers = Path(".copier-answers.yml").read_text()
+    panel = "panel: true" in answers or "\n- cards" in answers  # the frontend build
+    if "--trial" in rest:
+        return trial(version, panel)
+    data = ["--data", f"ha_version={version}"]
+    if panel:
+        data += ["--data", f"frontend_version={frontend_of(version)}"]
+    if minimum:
+        data += ["--data", f"min_ha_version={minimum}"]
+    subprocess.run(["mise", "run", "kit:update", "--", "--defaults", *data, *rest], check=True)
+    if minimum:
+        set_hacs_minimum(minimum)
+    lock = subprocess.run(["uv", "lock"], check=False)
+    if lock.returncode:
+        print("uv lock failed: a pin in pyproject.toml conflicts with that Home Assistant")
+        return 1
+    check = ["uv", "run", "--exact", "--group", "test", "pytest", "-q", "--no-header"]
+    pins = subprocess.run([*check, "tests/kit/test_kit.py", "-k", "pins"], check=False)
+    if pins.returncode:
+        print("\nfix the pins above in pyproject.toml (and manifest.json), then mise run check")
+        return 1
+    print(f"\nHome Assistant {version}: review the diff, then mise run check")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

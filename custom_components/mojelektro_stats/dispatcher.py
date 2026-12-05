@@ -11,9 +11,9 @@ catalog is hardcoded; an unknown code means the catalog is stale).
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Mapping
 from datetime import date
+import logging
 from typing import Final
 
 from custom_components.mojelektro_stats import (

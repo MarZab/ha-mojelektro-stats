@@ -3,11 +3,11 @@ from __future__ import annotations
 from datetime import date
 from unittest.mock import AsyncMock
 
-import pytest
 from freezegun import freeze_time
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import UpdateFailed
+import pytest
 
 from custom_components.mojelektro_stats.const import (
     CONF_IDENTIFIKATOR,

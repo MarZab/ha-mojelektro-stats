@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "minor_version": 1,
+  "key": "example.01JEXAMPLE.quota",
+  "data": {
+    "window": "2026-12-05T00:00:00+00:00",
+    "used": 42
+  }
+}

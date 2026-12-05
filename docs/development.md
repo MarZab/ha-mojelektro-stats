@@ -6,40 +6,38 @@ End-user install instructions: [`README.md`](../README.md). Agent rules: [`AGENT
 
 ## Setup
 
-Tooling is managed by [mise](https://mise.jdx.dev): `mise.toml` pins Python and uv, and tasks live as scripts in `tools/tasks/`.
+The tooling comes from [ha-integration-kit](https://marzab.github.io/ha-integration-kit/) (`.copier-answers.yml`; `mise run kit:update` brings its changes). [mise](https://mise.jdx.dev) pins Python and uv; the kit's tasks are in `tools/kit/`, this repository's own in `tools/tasks/`.
 
 ```bash
 mise install            # Python + uv at the pinned versions
-mise run setup          # uv sync — dev deps only (lint, test, CLI), not installed into HA
-mise run check          # ruff + mypy + pyright + pytest
+mise run setup          # dev tools; the first test run installs Home Assistant and the test tools
+mise run check          # lint, types, tests with coverage (what CI runs)
 ```
 
 `pyproject.toml` configures this tooling. It is not a publishable package (`[tool.uv] package = false`).
 
 ## Tasks
 
-`mise tasks` lists everything. Arguments after `--` are passed through. `mise.toml` defines a shell alias `mr` for `mise run` (active when your shell runs `mise activate`), so `mr check`, `mr dev:up`, and so on work.
+`mise tasks` lists everything. Arguments after `--` are passed through.
 
 ```bash
 mise run check                 # full check (lint + types + tests)
-mise run test                  # pytest (e.g. mise run test -- -k stanje)
-mise run test:lib              # vendored lib + CLI tests
-mise run test:ha               # HA integration tests
-mise run lint                  # ruff check + format check
+mise run test                  # pytest (e.g. mise run test -- -k stanje, -- tests/lib, -- tests/ha)
+mise run lint                  # ruff check + format check, workflow audit
 mise run format                # apply ruff fixes + format
-mise run type                  # mypy + pyright
+mise run type                  # mypy --strict
+mise run hassfest              # hassfest of the latest Home Assistant, as CI
 mise run cli -- types          # repo-local CLI
-mise run dev:up                # docker compose (HA + InfluxDB)
-mise run dev:down              # stop dev stack
+mise run dev:up                # dev Home Assistant + InfluxDB
+mise run dev:install           # load the integration there and add it
+mise run dev:down              # stop it
 mise run regen-reading-types   # refresh lib/reading_types.py from cassette
 mise run clean                 # remove caches
-mise run sandbox -- plan       # sbx dev sandbox: plan | create | run | rm (tools/sandbox/run.sh)
 mise run release -- beta       # bump + commit + tag + push (see ai-rules/git-and-release.md)
+mise run kit:update            # ha-integration-kit's changes
 ```
 
-To add a task, drop an executable script in `tools/tasks/` with a `#MISE description="…"` header. Subdirectories become namespaces (`tools/tasks/dev/up` → `dev:up`, `test/_default` → `test`).
-
-Without mise: `uv run pytest`, `uv run ruff check .`, `uv run mypy`.
+To add a task, put an executable Python file in `tools/tasks/` starting with `#!/usr/bin/env -S uv run --no-project --quiet python` and `# MISE description="…"` (the kit's [task rules](https://marzab.github.io/ha-integration-kit/tasks/)). Subfolders become namespaces.
 
 ## Repository layout
 
@@ -64,11 +62,12 @@ See [`ai-rules/home-assistant.md`](ai-rules/home-assistant.md) for integration p
 |------|---------|
 | `tools/cli/` | Typer CLI — `mise run cli --` ([`ai-rules/cli.md`](ai-rules/cli.md)) |
 | `tests/lib/` | Vendored lib + CLI tests |
-| `tests/ha/` | Integration tests (pytest-homeassistant-custom-component) |
+| `tests/ha/` | Integration tests (pytest-homeassistant) |
+| `tests/kit/`, `tools/kit/`, `custom_components/mojelektro_stats/_kit/` | ha-integration-kit's files: changed only by `mise run kit:update` |
 | `tools/scripts/` | `regen-reading-types.py`, `record-reading-types.py` |
-| `tools/tasks/` | mise task scripts (`mise tasks`) |
-| `mise.toml` | Pinned Python + uv, task config |
-| `docker/` | Local HA + InfluxDB for manual integration testing |
+| `tools/tasks/` | this repository's own mise tasks |
+| `tools/compose.yaml`, `tools/dev-configuration.yaml` | the dev Home Assistant's InfluxDB and first configuration |
+| `mise.toml` | Pinned Python + uv, task config (from the kit) |
 | `docs/` | Specs, ai-rules, this file |
 
 ## Local CLI
@@ -92,17 +91,18 @@ mise run cli -- hourly --start 2026-10-24               # per-hour kWh, checked 
 
 `daily` columns default to A+ (total, VT, MT) and A- (total). Override them with `-t`, or set `MOJELEKTRO_DAILY_TYPES=A_PLUS_T0_DAILY,A_MINUS_T0_DAILY` in `.env`.
 
-## Docker dev stack
+## Dev Home Assistant
 
 ```bash
-mise run dev:up      # HA at :8123, InfluxDB at :8086
-mise run dev:logs    # tail HA logs
+mise run dev:up      # HA at http://localhost:8127 (DEV_PORT), InfluxDB at :8086
+mise run dev:token   # onboards it as dev/dev
+mise run dev:logs    # HA's log
 mise run dev:restart # pick up custom_components edits
 ```
 
-The integration is bind-mounted from `custom_components/mojelektro_stats/` (lib included).
+The integration is mounted read-only from `custom_components/mojelektro_stats/` (lib included). InfluxDB comes from `tools/compose.yaml` (admin / mojelektro-admin, org `home`, bucket `elektro`, token `dev-influxdb-token`), and the config flow's InfluxDB step is filled in from it.
 
-The stack runs Home Assistant 2026.11.1 and InfluxDB 2.9.1. Keep the HA image in `docker/Dockerfile.ha` on the same version as the `homeassistant` floor in `pyproject.toml` (`override-dependencies`), so manual testing and the test suite use the same HA; `mise run dev:build` picks up a changed image.
+It runs the Home Assistant the tests run on; `mise run kit:ha -- <version>` moves both.
 
 ## Test cassettes
 

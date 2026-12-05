@@ -1,0 +1,12 @@
+#!/usr/bin/env -S uv run --no-project --quiet python
+# MISE description="Load the integration in the dev Home Assistant and add it"
+# MISE depends=["dev:up"]
+# From ha-integration-kit: `mise run kit:update` rewrites this file. The task is
+# kit.py's "dev:install" (tools/kit/scripts/kit.py); arguments after `--` go to it.
+from pathlib import Path
+import sys
+
+sys.path[0] = str(Path(__file__).resolve().parents[1] / "scripts")
+import kit  # noqa: E402
+
+sys.exit(kit.main(["dev:install", *sys.argv[1:]]))

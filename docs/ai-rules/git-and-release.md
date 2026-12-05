@@ -4,9 +4,9 @@ This repo releases through **HACS**, not PyPI. Tags and GitHub Releases notify H
 
 ## Branching
 
-- `master` is the integration branch. Always green in CI.
+- `main` is the integration branch. Always green in CI.
 - Feature branches: `feat/<short-topic>`, `fix/<short-topic>`, `docs/<short-topic>`, `refactor/<short-topic>`, `chore/<short-topic>`.
-- Rebase before merging. No merge commits on `master`.
+- Rebase before merging. No merge commits on `main`.
 
 ## Commits
 
@@ -42,18 +42,18 @@ Post-1.0: standard SemVer.
 
 ## Release flow
 
+`mise run release` is ha-integration-kit's ([its rules](https://marzab.github.io/ha-integration-kit/release/)):
+
 ```bash
-mise run release                     # current version + channel
-mise run release -- minor --dry-run  # what it would do
-mise run release -- minor            # bump both files, commit, tag vX.Y.Z, ask to push
+mise run release                 # current version
+mise run release -- minor        # shows the plan, asks, then bumps, commits, tags vX.Y.Z and pushes
 ```
 
 1. Add a `## X.Y.Z` section for the new version at the top of `CHANGELOG.md`, with a re-import note when stored statistics change. Commit it.
-2. `mise run release -- VERSION|KIND` first prints its plan: the version change in both files, the commit `chore: release vX.Y.Z`, the annotated tag, the branch and remote it pushes to, and whether `release.yaml` will publish a full release or a pre-release. It also warns when `CHANGELOG.md` has no section for that version. It changes nothing until you confirm with `y`; `--yes` skips the question, and without a terminal it refuses unless `--yes` is given. It needs a clean tree and a new tag; `--dry-run` shows the plan, listing anything that would block it, and stops.
-   KIND is `patch`, `minor`, `major`, `alpha`, `beta`, `rc` or `final`; an explicit version like `1.2.0` also works. It must be newer than the current one.
+2. `mise run release -- VERSION|KIND` writes the version into `manifest.json` and the lib's `__about__.py` (`[tool.kit.release] stamp` in `pyproject.toml`), commits, tags and pushes the tag, after confirmation. It releases from `main`, up to date with origin.
 3. CI does the rest:
-   - `validate.yaml` runs `hacs/action` and `hassfest` on every push/PR and nightly.
-   - `release.yaml` checks the tag matches `manifest.json` and creates a full GitHub Release with auto-generated notes. (HACS default inclusion requires a real Release, not just a tag.)
+   - `ci.yaml` runs the checks, `hassfest` and `hacs/action` on every push and pull request.
+   - `release.yaml` runs CI on the tag and publishes a GitHub Release with `mojelektro_stats.zip`. (HACS default inclusion requires a real Release, not just a tag.)
 4. Users see the update in Home Assistant's Marketplace (2026.11+) or HACS (older).
 
 ### Beta channel
@@ -61,7 +61,7 @@ mise run release -- minor            # bump both files, commit, tag vX.Y.Z, ask 
 Pre-releases use Home Assistant's own PEP 440 style: `X.Y.ZbN` for betas, `X.Y.ZrcN` for release candidates (`aN` for alphas). Not SemVer `-beta.1`; `release.yaml` rejects that.
 
 ```bash
-mise run release -- beta     # 1.0.1 -> 1.1.0b1 (from a stable version: next minor; --base patch|major)
+mise run release -- beta     # 1.0.1 -> 1.1.0b1 (from a stable version: the next minor)
 mise run release -- beta     # 1.1.0b1 -> 1.1.0b2
 mise run release -- rc       # 1.1.0b2 -> 1.1.0rc1
 mise run release -- final    # 1.1.0rc1 -> 1.1.0
@@ -73,7 +73,7 @@ HACS offers pre-releases only to users who opt in to beta versions for this repo
 
 ## HACS default catalog (Marketplace)
 
-The Marketplace in HA 2026.11+ still uses the [hacs/default](https://github.com/hacs/default) catalog. Inclusion checks: `hacs/action` + hassfest pass with no ignores (`validate.yaml` skips only the `license` check, and only on pull requests, because HACS reads the license from the default branch), a full GitHub Release exists, an OSI `LICENSE`, `custom_components/mojelektro_stats/brand/icon.png`, repo description + topics + issues enabled, and `hacs.json` `country: "SI"` (Slovenia-only service). Don't break these.
+The Marketplace in HA 2026.11+ still uses the [hacs/default](https://github.com/hacs/default) catalog. Inclusion checks: `hacs/action` + hassfest pass with no ignores (the HACS check in `ci.yaml`), a full GitHub Release exists, an OSI `LICENSE`, `custom_components/mojelektro_stats/brand/icon.png`, repo description + topics + issues enabled, and `hacs.json` `country: "SI"` (Slovenia-only service). Don't break these.
 
 If a release is bad: tag a fix release (`X.Y.Z+1`). Do not delete or move tags.
 

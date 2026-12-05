@@ -1,15 +1,15 @@
 from __future__ import annotations
 
-import sys
 from collections.abc import Callable
 from functools import wraps
+import sys
 from typing import Any
 
 import typer
 from typer.core import TyperGroup
 
-import cli._path  # noqa: F401  # pyright: ignore[reportUnusedImport]
 from cli._format import OutputFormat
+import cli._path  # noqa: F401  # pyright: ignore[reportUnusedImport]
 from mojelektro_api.errors import (
     AuthError,
     InvalidRequestError,

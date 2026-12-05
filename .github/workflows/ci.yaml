@@ -1,21 +1,106 @@
+# From ha-integration-kit: `mise run kit:update` rewrites this file.
 name: ci
+
+# Lint, types and tests (mise run check), the tests on the oldest Home Assistant supported,
+# Home Assistant's hassfest and HACS validation.
+# Run it by hand (Actions, Run workflow) to check against new hassfest or HACS rules without a push.
+# release.yaml runs it on a release tag before anything is published.
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
-  test:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      UV_LOCKED: "1"  # the test group installed by check comes from uv.lock as committed
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - run: mise run setup -- --locked
+      - run: mise run check  # with the component's own check:<name> tasks
+
+  # Every task is a Python file with a shebang (tools/kit/, the component's tools/tasks/), which
+  # mise reads on Windows: the task list loads, lint runs, and the release task shows the version.
+  # The kit's files are checked by their hashes (kit:status, tests/kit/test_kit.py): on a Windows
+  # checkout too.
+  windows:
+    runs-on: windows-latest
+    env:
+      UV_LOCKED: "1"
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - run: mise run setup
+      - run: mise tasks
+      - run: mise run lint
+      - run: mise run release
+      - run: mise run kit:status
+      - run: mise run test -- tests/kit/test_kit.py
+
+  # The tests on the oldest Home Assistant hacs.json claims (nothing is committed; passes at once
+  # when that is the release the tests run on). Newer releases: next-home-assistant.yaml, weekly.
+  minimum:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      # Python comes from .python-version (3.14), the version the latest Home
-      # Assistant requires (REQUIRED_PYTHON_VER). Keep both in step.
-      - uses: astral-sh/setup-uv@v6
-      - run: uv sync
-      - run: uv run python --version
-      - run: uv run ruff check .
-      - run: uv run ruff format --check .
-      - run: uv run mypy
-      - run: uv run pyright
-      - run: uv run pytest --cov
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - run: mise run setup
+      - run: mise run kit:ha -- minimum --trial
+
+  hassfest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # hassfest and the HACS check follow their branches on purpose: the rules they check are
+      # Home Assistant's and HACS's current ones (as `mise run hassfest` takes the newest release).
+      - uses: home-assistant/actions/hassfest@master # zizmor: ignore[unpinned-uses]
+
+  hacs:
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - uses: hacs/action@main # zizmor: ignore[unpinned-uses]
+        with:
+          category: integration
+
+  # The component's end-to-end checks (its task e2e: `mise run e2e`) against the dev Home
+  # Assistant in Docker, when it has one and no e2e workflow of its own (.github/workflows/e2e.y*).
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - id: has
+        run: |
+          if mise tasks info e2e >/dev/null 2>&1 && ! ls .github/workflows/e2e.y*ml >/dev/null 2>&1; then
+            echo "e2e=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.has.outputs.e2e
+        run: |
+          if [ -f package.json ]; then mise run frontend:build; fi
+          mise run dev:up
+          mise run e2e
+      - if: always() && steps.has.outputs.e2e
+        name: Home Assistant log
+        run: mise run dev:logs -- --no-color --tail 300
