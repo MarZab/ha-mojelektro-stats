@@ -2,7 +2,7 @@
 
 All notable changes to the Moj Elektro Stats integration. Versions follow [SemVer](https://semver.org); pre-releases (`X.Y.ZbN`, `X.Y.ZrcN`) go to the HACS beta channel.
 
-## Unreleased
+## 1.2.0
 
 ### Fixed
 
