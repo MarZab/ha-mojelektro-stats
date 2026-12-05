@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from homeassistant.config_entries import ConfigEntries
+from homeassistant.config_entries import ConfigEntries, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 import pytest
@@ -232,10 +232,10 @@ async def test_options_flow_backfill_triggers_coordinator(
     reload: MagicMock,
 ) -> None:
     entry = _entry(hass, **{CONF_ROUTING: {KNOWN_READING_TYPES[0].name: [SINK_STATISTICS]}})
-    # Wire a stub coordinator into hass.data so the OptionsFlow can find it.
+    # A loaded entry's coordinator, as setup leaves it.
     backfill = AsyncMock(return_value=3)
-    stub = type("StubCoord", (), {"async_backfill_from": backfill})()
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = stub
+    entry.runtime_data = type("StubCoord", (), {"async_backfill_from": backfill})()
+    entry.mock_state(hass, ConfigEntryState.LOADED)
 
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] == FlowResultType.MENU

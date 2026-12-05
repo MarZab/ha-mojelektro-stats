@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 
 from custom_components.mojelektro_stats._kit.diagnostics import entry_diagnostics
@@ -14,7 +14,6 @@ from custom_components.mojelektro_stats.const import (
     CONF_IDENTIFIKATOR,
     CONF_NAZIV,
     CONF_TOKEN,
-    DOMAIN,
 )
 from custom_components.mojelektro_stats.coordinator import MojElektroDataUpdateCoordinator
 
@@ -24,11 +23,9 @@ TO_REDACT = {CONF_TOKEN, CONF_IDENTIFIKATOR, CONF_NAZIV}
 
 
 def _data(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any] | None:
-    coordinator: MojElektroDataUpdateCoordinator | None = hass.data.get(DOMAIN, {}).get(
-        entry.entry_id
-    )
-    if coordinator is None:
+    if entry.state is not ConfigEntryState.LOADED:
         return None
+    coordinator: MojElektroDataUpdateCoordinator = entry.runtime_data
     return {
         "usage_points": len(coordinator.usage_points),
         "synced_until": sorted(day.isoformat() for day in coordinator.last_synced_end.values()),

@@ -29,10 +29,7 @@ from custom_components.mojelektro_stats.const import (
     SERVER_TEST,
     SINK_STATISTICS,
 )
-from custom_components.mojelektro_stats.coordinator import (
-    RETRY_DELAYS,
-    MojElektroDataUpdateCoordinator,
-)
+from custom_components.mojelektro_stats.coordinator import MojElektroDataUpdateCoordinator
 from custom_components.mojelektro_stats.sync_store import sync_store_key
 from mojelektro_api import KNOWN_READING_TYPES, AuthError, NotFoundError, TransportError
 
@@ -41,6 +38,8 @@ RT = KNOWN_READING_TYPES[0].name
 EMPTY = {"usagePoint": GSRN, "intervalBlocks": []}
 POINT = {CONF_IDENTIFIKATOR: GSRN, CONF_NAZIV: "Home", CONF_ROUTING: {RT: [SINK_STATISTICS]}}
 METER = {CONF_IDENTIFIKATOR: GSRN, CONF_NAZIV: "Home"}  # a version 3 point: no routing
+# The waits after a failure (15, 30, 60, 120 minutes, give or take a tenth), with room for that.
+WAITS = [timedelta(minutes=minutes * 1.1) for minutes in (15, 30, 60, 120)]
 NOW = "2026-12-05T08:00:00+00:00"  # synced up to (exclusive) 2026-12-05, after the 4 h cutoff
 
 
@@ -106,7 +105,7 @@ async def test_a_restart_syncs_from_the_saved_position(
     await hass.async_block_till_done()
 
     assert _starts(client) == [date(2026, 12, 2)]  # not 7 days back
-    coordinator: MojElektroDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator: MojElektroDataUpdateCoordinator = entry.runtime_data
     await flush_store(coordinator._store)  # type: ignore[arg-type]
     saved = hass_storage[sync_store_key(entry.entry_id)]["data"]
     assert saved == {"last_synced_end": {GSRN: "2026-12-05"}}
@@ -227,29 +226,29 @@ async def test_a_failed_sync_is_retried_with_backoff_and_logged_once(
     entry = _entry(hass, scheduled=False)  # the test runs the scheduled sync itself
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    coordinator: MojElektroDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator: MojElektroDataUpdateCoordinator = entry.runtime_data
 
     freezer.tick(timedelta(days=1))  # the next day's scheduled sync, Moj Elektro down
     client.get_meter_readings.reset_mock()
     client.get_meter_readings.side_effect = TransportError("down")
     caplog.set_level(logging.INFO)
-    await coordinator.async_sync()
-    for delay in RETRY_DELAYS[:2]:
+    await coordinator.async_refresh()
+    for delay in (WAITS[0], WAITS[1]):
         freezer.tick(delay)
         async_fire_time_changed(hass)
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
     assert client.get_meter_readings.await_count == 3  # the sync and two retries
 
     client.get_meter_readings.side_effect = None
-    freezer.tick(RETRY_DELAYS[2])
+    freezer.tick(WAITS[2])
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert coordinator.last_update_success
     assert coordinator.last_synced_end[GSRN] == date(2026, 12, 6)
 
-    freezer.tick(RETRY_DELAYS[3])
+    freezer.tick(WAITS[3])
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert client.get_meter_readings.await_count == 4  # no retry after a success
     errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
     assert len(errors) == 1  # the outage, once
@@ -264,14 +263,14 @@ async def test_an_expired_token_is_not_retried(
     entry = _entry(hass, scheduled=False)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    coordinator: MojElektroDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator: MojElektroDataUpdateCoordinator = entry.runtime_data
     freezer.tick(timedelta(days=1))
     client.get_meter_readings.reset_mock()
     client.get_meter_readings.side_effect = AuthError("expired")
-    await coordinator.async_sync()
-    freezer.tick(RETRY_DELAYS[0])
+    await coordinator.async_refresh()
+    freezer.tick(timedelta(days=1))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert client.get_meter_readings.await_count == 1
 
 

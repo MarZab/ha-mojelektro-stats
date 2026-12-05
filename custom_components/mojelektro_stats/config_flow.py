@@ -693,9 +693,9 @@ class MojElektroOptionsFlow(_FlowStepsMixin, OptionsFlowMenu):
         """
         if user_input is not None:
             start = _parse_date(user_input[CONF_BACKFILL_FROM])
-            coord = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id)
-            if start is not None and coord is not None:
-                self.hass.async_create_task(coord.async_backfill_from(start))
+            entry = self.config_entry
+            if start is not None and entry.state is config_entries.ConfigEntryState.LOADED:
+                self.hass.async_create_task(entry.runtime_data.async_backfill_from(start))
             return await self.async_step_init()
         return self.async_show_form(
             step_id="backfill",

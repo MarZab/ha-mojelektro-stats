@@ -32,14 +32,16 @@ from custom_components.mojelektro_stats.const import (
     CONF_USAGE_POINTS,
     DEFAULT_SYNC_ENABLED,
     DEFAULT_SYNC_TIME,
-    DOMAIN,
     INFLUXDB_V2,
     PLATFORMS,
     SERVER_TEST,
     SINK_INFLUXDB,
     SINK_STATISTICS,
 )
-from custom_components.mojelektro_stats.coordinator import MojElektroDataUpdateCoordinator
+from custom_components.mojelektro_stats.coordinator import (
+    MojElektroConfigEntry,
+    MojElektroDataUpdateCoordinator,
+)
 from custom_components.mojelektro_stats.dispatcher import Dispatcher
 from custom_components.mojelektro_stats.settings import CannotSplit, split, usage_points
 from custom_components.mojelektro_stats.sinks import InfluxDBSink, Sink, StatisticsSink
@@ -110,7 +112,7 @@ def _migrate_to_2(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: MojElektroConfigEntry) -> bool:
     # How far each point has synced; a file from a newer release refuses setup (StoreTooNew)
     # before anything else starts.
     store = SyncStore(hass, sync_store_key(entry.entry_id))
@@ -142,28 +144,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     coordinator = MojElektroDataUpdateCoordinator(
         hass,
+        entry,
         client=client,
         usage_points=usage_points(entry),
         dispatcher=Dispatcher(sinks),
         last_synced_end=positions_from(stored),
-        config_entry=entry,
         store=store,
         stored=stored,
     )
     coordinator.runtime_stack = stack
 
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
+    entry.runtime_data = coordinator
 
     # Configure saves the options and Home Assistant reloads the entry (OptionsFlowWithReload):
     # the sinks and the schedule are built again.
-    entry.async_on_unload(coordinator.async_cancel_retry)
 
     try:
         await coordinator.async_config_entry_first_refresh()
     except BaseException:
         # Not ready (Home Assistant retries the setup) or the token expired: close the HTTP
         # clients now, as unload would.
-        hass.data[DOMAIN].pop(entry.entry_id, None)
         await stack.aclose()
         raise
 
@@ -179,7 +179,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
         @callback
         def _daily_refresh(now: datetime) -> None:
-            hass.async_create_task(coordinator.async_sync(), "mojelektro_stats daily sync")
+            hass.async_create_task(coordinator.async_refresh(), "mojelektro_stats daily sync")
 
         entry.async_on_unload(
             async_track_time_change(
@@ -196,18 +196,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: MojElektroConfigEntry) -> bool:
     if PLATFORMS:
         unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     else:
         unloaded = True
     if unloaded:
-        coordinator: MojElektroDataUpdateCoordinator | None = hass.data.get(DOMAIN, {}).pop(
-            entry.entry_id, None
-        )
-        if coordinator is not None:
-            stack: AsyncExitStack = coordinator.runtime_stack
-            await stack.aclose()
+        stack: AsyncExitStack = entry.runtime_data.runtime_stack
+        await stack.aclose()
     return unloaded
 
 

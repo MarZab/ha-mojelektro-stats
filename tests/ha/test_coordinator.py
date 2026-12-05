@@ -8,10 +8,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import UpdateFailed
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.mojelektro_stats.const import (
     CONF_IDENTIFIKATOR,
     CONF_ROUTING,
+    DOMAIN,
     SINK_STATISTICS,
 )
 from custom_components.mojelektro_stats.coordinator import MojElektroDataUpdateCoordinator
@@ -20,6 +22,12 @@ from mojelektro_api import KNOWN_READING_TYPES, AuthError, NotFoundError, Transp
 
 _RT = KNOWN_READING_TYPES[0]
 _EMPTY_PAYLOAD = {"usagePoint": "GSRN1", "intervalBlocks": []}
+
+
+def _entry(hass: HomeAssistant) -> MockConfigEntry:
+    entry = MockConfigEntry(domain=DOMAIN, version=3, title="Moj Elektro Stats")
+    entry.add_to_hass(hass)
+    return entry
 
 
 def _coord(
@@ -32,6 +40,7 @@ def _coord(
 ) -> MojElektroDataUpdateCoordinator:
     return MojElektroDataUpdateCoordinator(
         hass,
+        _entry(hass),
         client=client,
         usage_points=usage_points
         or [
@@ -220,6 +229,7 @@ async def test_async_backfill_from_passes_replace_window_per_chunk(
     dispatcher = AsyncMock()
     coord = MojElektroDataUpdateCoordinator(
         hass,
+        _entry(hass),
         client=client,
         usage_points=[
             {
