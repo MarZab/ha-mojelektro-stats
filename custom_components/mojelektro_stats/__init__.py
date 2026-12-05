@@ -41,6 +41,7 @@ from custom_components.mojelektro_stats.const import (
 )
 from custom_components.mojelektro_stats.coordinator import MojElektroDataUpdateCoordinator
 from custom_components.mojelektro_stats.dispatcher import Dispatcher
+from custom_components.mojelektro_stats.settings import CannotSplit, split, usage_points
 from custom_components.mojelektro_stats.sinks import InfluxDBSink, Sink, StatisticsSink
 from custom_components.mojelektro_stats.sync_store import (
     SyncStore,
@@ -62,10 +63,29 @@ def _make_client(token: str, server: Server) -> MojElektroClient:
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Version 1 kept one sink per reading type; version 2 a list of them. Anything else (or a
-    newer version) is refused: the entry stays as it is and Home Assistant shows the error."""
-    if entry.version != 1:
+    """Version 1 kept one sink per reading type; version 2 a list of them; version 3 keeps the
+    routing, the daily sync and InfluxDB in the options (settings.py). An entry that cannot be
+    migrated (or of a newer version) is refused: it stays as it is and Home Assistant shows the
+    error."""
+    if entry.version == 1 and not _migrate_to_2(hass, entry):
         return False
+    if entry.version == 2:
+        try:
+            data, options = split(entry.data)
+        except CannotSplit:
+            _LOGGER.error(
+                "Cannot migrate the entry: its meters route their readings differently; delete "
+                "the integration and add each meter again"
+            )
+            return False
+        hass.config_entries.async_update_entry(
+            entry, data=data, options={**entry.options, **options}, version=3
+        )
+        _LOGGER.info("Migrated the entry to version 3 (settings in its options)")
+    return entry.version == 3
+
+
+def _migrate_to_2(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     points = []
     for point in entry.data.get(CONF_USAGE_POINTS, []):
         routing: dict[str, list[str]] = {}
@@ -106,7 +126,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     sinks: dict[str, Sink] = {SINK_STATISTICS: StatisticsSink(hass)}
 
-    influx_cfg: dict[str, Any] | None = entry.data.get(CONF_INFLUXDB)
+    influx_cfg: dict[str, Any] | None = entry.options.get(CONF_INFLUXDB)
     if influx_cfg:
         # Build the InfluxDB httpx client off-loop too — same SSL-load reason.
         influx_http = await hass.async_add_executor_job(httpx.AsyncClient)
@@ -123,7 +143,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = MojElektroDataUpdateCoordinator(
         hass,
         client=client,
-        usage_points=entry.data.get(CONF_USAGE_POINTS, []),
+        usage_points=usage_points(entry),
         dispatcher=Dispatcher(sinks),
         last_synced_end=positions_from(stored),
         config_entry=entry,
@@ -134,11 +154,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
 
-    # Rebuild everything when the OptionsFlow saves — otherwise a changed
-    # InfluxDB connection (e.g. switching to v1) leaves the old sink running,
-    # which would keep using the previous api_version. Backfill doesn't touch
-    # entry.data, so it won't trigger a spurious reload.
-    entry.async_on_unload(entry.add_update_listener(_async_reload_on_update))
+    # Configure saves the options and Home Assistant reloads the entry (OptionsFlowWithReload):
+    # the sinks and the schedule are built again.
     entry.async_on_unload(coordinator.async_cancel_retry)
 
     try:
@@ -154,9 +171,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # off. The API publishes prior-day data, so a morning run picks up a
     # complete previous day. async_track_time_change uses HA's timezone and
     # handles DST.
-    if entry.data.get(CONF_SYNC_ENABLED, DEFAULT_SYNC_ENABLED):
+    if entry.options.get(CONF_SYNC_ENABLED, DEFAULT_SYNC_ENABLED):
         sync_time = dt_util.parse_time(
-            entry.data.get(CONF_SYNC_TIME, DEFAULT_SYNC_TIME)
+            entry.options.get(CONF_SYNC_TIME, DEFAULT_SYNC_TIME)
         ) or dt_util.parse_time(DEFAULT_SYNC_TIME)
         assert sync_time is not None  # DEFAULT_SYNC_TIME always parses
 
@@ -177,11 +194,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if PLATFORMS:
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
-
-
-async def _async_reload_on_update(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Reload the entry so coordinator + sinks pick up edited config."""
-    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

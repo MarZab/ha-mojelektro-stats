@@ -126,7 +126,8 @@
           "edit_measurements": "Edit measurement routing",
           "backfill": "Backfill from a date",
           "influxdb_version": "Edit InfluxDB connection",
-          "sync_schedule": "Daily sync schedule"
+          "sync_schedule": "Daily sync schedule",
+          "save": "Save"
         }
       },
       "backfill": {
@@ -134,12 +135,6 @@
         "description": "Re-fetches every routed measurement for every usage point from the chosen date up to now. Runs in the background; check the Home Assistant log for progress.",
         "data": {
           "backfill_from": "From"
-        }
-      },
-      "add_usage_point": {
-        "title": "Add usage point",
-        "data": {
-          "identifikator": "Identifikator"
         }
       },
       "configure_measurements": {

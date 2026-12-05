@@ -18,6 +18,8 @@ All notable changes to the Moj Elektro Stats integration. Versions follow [SemVe
 
 ### Changed
 
+- **Configure has a Save button.** The routing, the daily sync and the InfluxDB connection are edited in the Configure menu and stored together with Save; closing the dialog keeps nothing. A backfill starts at once and goes back to the menu. Sending a reading to InfluxDB for the first time asks for the connection.
+- **The settings are the entry's options** (entry version 3): the routing, the daily sync and InfluxDB move out of the entry's data on the first start. An older release cannot load the entry after that: restore a backup to go back.
 - **Home Assistant 2026.12 or newer.** The integration passes its config entry to its coordinator explicitly, as Home Assistant 2026.12 requires.
 - **Diagnostics.** Download diagnostics (the integration's page) shows the entry and how far each meter has synced, with the API token, the meters' identifiers and names, and the InfluxDB credentials hidden.
 - **The API token is a password field** in the config flow.

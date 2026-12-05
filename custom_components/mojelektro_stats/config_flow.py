@@ -14,12 +14,14 @@ ConfigFlow:
    as `{rt_name: [sink, ...]}` lists.
 4. `influxdb_config` — only if at least one reading type opts into InfluxDB.
 
-OptionsFlow:
-- Menu: edit the usage point's measurement routing, adjust the daily sync
-  schedule (on/off + time), kick off a backfill, reconfigure InfluxDB
-  (when applicable), save.
-- Backfill runs `coordinator.async_backfill_from(date)` in a background task
-  so the form returns immediately; results show up in the logs.
+The entry keeps the account and the meter in its data, and the routing, the daily
+sync and InfluxDB in its options (settings.py).
+
+OptionsFlow (the kit's OptionsFlowMenu): a menu of the measurement routing, the
+daily sync schedule (on/off + time), the InfluxDB connection (when a reading
+goes there) and a backfill, then Save: the changes are stored together and the
+entry reloads. Backfill runs `coordinator.async_backfill_from(date)` in a
+background task at once; results show up in the logs.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ from collections.abc import Mapping
 from datetime import date, datetime
 from functools import partial
 import os
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Final, cast
 
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigFlowResult
@@ -47,11 +49,13 @@ from homeassistant.helpers.selector import (
     TimeSelector,  # pyright: ignore[reportUnknownVariableType]
 )
 import httpx
+import probatio
 import voluptuous as vol
 
 from custom_components.mojelektro_stats import (
     _bootstrap,  # noqa: F401  # pyright: ignore[reportUnusedImport]
 )
+from custom_components.mojelektro_stats._kit.options import SAVE, OptionsFlowMenu
 from custom_components.mojelektro_stats.const import (
     CONF_BACKFILL_FROM,
     CONF_IDENTIFIKATOR,
@@ -83,6 +87,7 @@ from custom_components.mojelektro_stats.const import (
     SINK_INFLUXDB,
     SINK_OPTIONS,
 )
+from custom_components.mojelektro_stats.settings import split
 from custom_components.mojelektro_stats.sinks.influxdb import (
     InfluxDBAuthError,
     InfluxDBConnectionError,
@@ -264,6 +269,10 @@ class _FlowStepsMixin:
     async def _after_configure_point(self) -> ConfigFlowResult:
         raise NotImplementedError
 
+    def _store(self) -> dict[str, Any]:
+        """Where the InfluxDB steps read and write `influxdb`."""
+        return self._data
+
     async def async_step_add_usage_point(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -334,7 +343,7 @@ class _FlowStepsMixin:
             if user_input[CONF_INFLUXDB_API_VERSION] == INFLUXDB_V1:
                 return await self.async_step_influxdb_config_v1()
             return await self.async_step_influxdb_config()
-        existing = cast("Mapping[str, Any]", self._data.get(CONF_INFLUXDB) or {})
+        existing = cast("Mapping[str, Any]", self._store().get(CONF_INFLUXDB) or {})
         default = existing.get(CONF_INFLUXDB_API_VERSION, INFLUXDB_V2)
         return self.async_show_form(
             step_id="influxdb_version",
@@ -351,7 +360,7 @@ class _FlowStepsMixin:
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """InfluxDB 2.x form: org / bucket / token."""
-        existing = cast("Mapping[str, Any]", self._data.get(CONF_INFLUXDB) or {})
+        existing = cast("Mapping[str, Any]", self._store().get(CONF_INFLUXDB) or {})
         if not existing:
             # Look for defaults in this priority order:
             #   1. HA's built-in InfluxDB integration (any v2 ConfigEntry)
@@ -373,12 +382,12 @@ class _FlowStepsMixin:
             except InfluxDBError:
                 errors["base"] = "unknown_influx"
             else:
-                self._data[CONF_INFLUXDB] = {
+                self._store()[CONF_INFLUXDB] = {
                     CONF_INFLUXDB_API_VERSION: INFLUXDB_V2,
                     **user_input,
                 }
                 self.influxdb_point_count = count
-                return self._finish()
+                return await self._async_finish()
         return self.async_show_form(
             step_id="influxdb_config",
             data_schema=vol.Schema(
@@ -412,7 +421,7 @@ class _FlowStepsMixin:
         Fields are composed into the v2 shape the sink speaks, so nothing
         downstream needs to know which version the user picked.
         """
-        existing = cast("Mapping[str, Any]", self._data.get(CONF_INFLUXDB) or {})
+        existing = cast("Mapping[str, Any]", self._store().get(CONF_INFLUXDB) or {})
         prefill = (
             _decompose_v1(existing)
             if existing.get(CONF_INFLUXDB_API_VERSION) == INFLUXDB_V1
@@ -432,9 +441,9 @@ class _FlowStepsMixin:
             except InfluxDBError:
                 errors["base"] = "unknown_influx"
             else:
-                self._data[CONF_INFLUXDB] = composed
+                self._store()[CONF_INFLUXDB] = composed
                 self.influxdb_point_count = count
-                return self._finish()
+                return await self._async_finish()
         return self.async_show_form(
             step_id="influxdb_config_v1",
             data_schema=vol.Schema(
@@ -464,7 +473,7 @@ class _FlowStepsMixin:
             errors=errors,
         )
 
-    def _finish(self) -> ConfigFlowResult:
+    async def _async_finish(self) -> ConfigFlowResult:
         raise NotImplementedError
 
 
@@ -488,8 +497,9 @@ def _create_entry_result(
 
 class MojElektroConfigFlow(_FlowStepsMixin, config_entries.ConfigFlow, domain=DOMAIN):
     # v2: per-reading-type routing is a list of sink names ({rt: [sink, ...]}).
-    # Entries on disk already carry version 2; keep this in sync with them.
-    VERSION = 2
+    # v3: the routing, the daily sync and InfluxDB are options (settings.py);
+    # async_migrate_entry moves them.
+    VERSION = 3
 
     def __init__(self) -> None:
         self._data = {}
@@ -586,103 +596,111 @@ class MojElektroConfigFlow(_FlowStepsMixin, config_entries.ConfigFlow, domain=DO
             and CONF_INFLUXDB not in self._data
         ):
             return await self.async_step_influxdb_version()
-        return self._finish()
+        return await self._async_finish()
 
-    def _finish(self) -> ConfigFlowResult:
+    async def _async_finish(self) -> ConfigFlowResult:
+        data, options = split(self._data)
         return _create_entry_result(
-            self,
-            title=_entry_title(self._data),
-            data=self._data,
+            self, title=_entry_title(self._data), data=data, options=options
         )
 
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> MojElektroOptionsFlow:
-        return MojElektroOptionsFlow(config_entry)
+        return MojElektroOptionsFlow()
 
 
-class MojElektroOptionsFlow(_FlowStepsMixin, config_entries.OptionsFlow):
-    def __init__(self, entry: ConfigEntry) -> None:
-        self.entry = entry
-        self._data = dict(entry.data)
-        self._data[CONF_USAGE_POINTS] = [dict(up) for up in self._data.get(CONF_USAGE_POINTS, [])]
-        self._pending_point = {}
-        self._editing_index = None
+SYNC_SCHEDULE: Final = probatio.Schema(
+    {
+        probatio.Required(CONF_SYNC_ENABLED, default=DEFAULT_SYNC_ENABLED): _BOOL_SELECTOR,
+        probatio.Required(CONF_SYNC_TIME, default=DEFAULT_SYNC_TIME): _TIME_SELECTOR,
+    }
+)
+
+
+class MojElektroOptionsFlow(_FlowStepsMixin, OptionsFlowMenu):
+    """Configure: each step changes the options in the flow, Save stores them and the entry
+    reloads. The InfluxDB step is in the menu only while a reading goes to InfluxDB."""
+
+    STEPS: ClassVar[Mapping[str, Any]] = {
+        "edit_measurements": None,
+        "sync_schedule": SYNC_SCHEDULE,
+        "influxdb_version": None,
+        "backfill": None,
+    }
+
+    def __init__(self) -> None:
+        super().__init__()
         self.influxdb_point_count = None
 
-    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        # No usage point yet (interrupted setup) — re-add one.
-        if not self._data.get(CONF_USAGE_POINTS):
-            return await self.async_step_add_usage_point()
-        # Each entry has exactly one merilno mesto; "edit" goes straight to it.
-        options = ["edit_measurements", "sync_schedule", "backfill"]
-        if _routing_uses_influxdb(self._data[CONF_USAGE_POINTS]):
-            options.append("influxdb_version")
-        return self.async_show_menu(step_id="init", menu_options=options)
+    def _store(self) -> dict[str, Any]:
+        return self.options
 
-    async def async_step_sync_schedule(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Turn the daily sync on/off and pick the local time it runs at."""
-        if user_input is not None:
-            self._data[CONF_SYNC_ENABLED] = bool(user_input[CONF_SYNC_ENABLED])
-            self._data[CONF_SYNC_TIME] = user_input[CONF_SYNC_TIME]
-            return self._finish()
-        return self.async_show_form(
-            step_id="sync_schedule",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        CONF_SYNC_ENABLED,
-                        default=self._data.get(CONF_SYNC_ENABLED, DEFAULT_SYNC_ENABLED),
-                    ): _BOOL_SELECTOR,
-                    vol.Required(
-                        CONF_SYNC_TIME,
-                        default=self._data.get(CONF_SYNC_TIME, DEFAULT_SYNC_TIME),
-                    ): _TIME_SELECTOR,
-                }
-            ),
-        )
+    def _routes_to_influxdb(self) -> bool:
+        return _routing_uses_influxdb([{CONF_ROUTING: self.options.get(CONF_ROUTING) or {}}])
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        steps = [
+            step for step in self.STEPS if step != "influxdb_version" or self._routes_to_influxdb()
+        ]
+        return self.async_show_menu(step_id="init", menu_options=[*steps, SAVE])
+
+    async def async_step_save(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        return _create_entry_result(self, title="", data=self.options)
 
     async def async_step_edit_measurements(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        self._editing_index = 0
-        self._pending_point = dict(self._data[CONF_USAGE_POINTS][0])
         return await self.async_step_configure_measurements()
+
+    async def async_step_configure_measurements(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """The meter's routing; a first reading sent to InfluxDB asks for the connection."""
+        if user_input is not None:
+            self.options[CONF_ROUTING] = {
+                rt.name: list(user_input.get(rt.name) or []) for rt in KNOWN_READING_TYPES
+            }
+            if self._routes_to_influxdb() and not self.options.get(CONF_INFLUXDB):
+                return await self.async_step_influxdb_version()
+            return await self.async_step_init()
+        points: list[Mapping[str, Any]] = self.config_entry.data.get(CONF_USAGE_POINTS) or [{}]
+        return self.async_show_form(
+            step_id="configure_measurements",
+            data_schema=_routing_schema(self.options.get(CONF_ROUTING)),
+            description_placeholders={
+                CONF_IDENTIFIKATOR: str(points[0].get(CONF_IDENTIFIKATOR, "")),
+                CONF_NAZIV: str(points[0].get(CONF_NAZIV, "")),
+            },
+        )
+
+    async def async_step_influxdb_version(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        return await super().async_step_influxdb_version(user_input)
+
+    async def _async_finish(self) -> ConfigFlowResult:
+        return await self.async_step_init()
 
     async def async_step_backfill(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Re-fetch every routed measurement from a chosen date up to now.
 
-        Runs in the background so the form returns immediately. Idempotent —
-        Statistics upsert on `(statistic_id, hour)` and InfluxDB upserts on
+        Starts at once in the background (it changes no option) and goes back to the menu.
+        Idempotent: Statistics upsert on `(statistic_id, hour)` and InfluxDB upserts on
         `(measurement, tag-set, timestamp)`.
         """
         if user_input is not None:
             start = _parse_date(user_input[CONF_BACKFILL_FROM])
-            coord = self.hass.data.get(DOMAIN, {}).get(self.entry.entry_id)
+            coord = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id)
             if start is not None and coord is not None:
                 self.hass.async_create_task(coord.async_backfill_from(start))
-            # Backfill doesn't change entry.data; close the dialog immediately.
-            return self._finish()
+            return await self.async_step_init()
         return self.async_show_form(
             step_id="backfill",
             data_schema=vol.Schema({vol.Required(CONF_BACKFILL_FROM): _DATE_SELECTOR}),
         )
-
-    async def _after_configure_point(self) -> ConfigFlowResult:
-        # Every sub-step writes through to entry.data and closes the dialog —
-        # no separate "Save" button needed in the menu.
-        return self._finish()
-
-    def _finish(self) -> ConfigFlowResult:
-        # Keep the entry title in sync with the usage point's naziv.
-        self.hass.config_entries.async_update_entry(
-            self.entry, data=self._data, title=_entry_title(self._data)
-        )
-        return _create_entry_result(self, title="", data={})
 
 
 def _entry_title(data: Mapping[str, Any]) -> str:

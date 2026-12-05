@@ -126,7 +126,8 @@
           "edit_measurements": "Uredi usmerjanje meritev",
           "backfill": "Zgodovinsko polnjenje od datuma",
           "influxdb_version": "Uredi povezavo z InfluxDB",
-          "sync_schedule": "Urnik dnevne sinhronizacije"
+          "sync_schedule": "Urnik dnevne sinhronizacije",
+          "save": "Shrani"
         }
       },
       "backfill": {
@@ -134,12 +135,6 @@
         "description": "Ponovno prenese vse usmerjene meritve za vsa merilna mesta od izbranega datuma do zdaj. Teče v ozadju; spremljajte dnevnik Home Assistanta za napredek.",
         "data": {
           "backfill_from": "Od"
-        }
-      },
-      "add_usage_point": {
-        "title": "Dodaj merilno mesto",
-        "data": {
-          "identifikator": "Identifikator"
         }
       },
       "configure_measurements": {

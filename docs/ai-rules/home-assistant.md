@@ -23,7 +23,9 @@ Steps:
 3. `configure_measurements` — per reading type (from the hardcoded `KNOWN_READING_TYPES` catalog): a list of target sinks, any combination of `statistics` and `influxdb`. Empty list means the reading type is not written anywhere.
 4. `influxdb_config` (run only if a measurement targets InfluxDB and credentials aren't captured yet) — URL, org, bucket, token. Submitted credentials are validated with a Flux query against the bucket; failures surface as form errors (`invalid_influx_auth`, `cannot_connect_influx`). On success the finish dialog reports how many existing `mojelektro` points were found in the bucket.
 
-OptionsFlow opens a menu (`async_step_init`): `edit_measurements` (re-runs `configure_measurements` on the existing point), `backfill`, and `influxdb_config` (only when routing uses InfluxDB). Re-running with no changes is a no-op.
+The entry (version 3, `settings.py`) keeps the account and the meter in `entry.data` (token, server, `usage_points` with identifikator and naziv) and how it syncs in `entry.options` (`routing`, `sync_enabled`, `sync_time`, `influxdb`); `settings.usage_points(entry)` gives the coordinator the points with their routing. `async_migrate_entry` moves version 2's settings out of the data.
+
+OptionsFlow is the kit's `OptionsFlowMenu` (`_kit/options.py`): a menu of `edit_measurements` (the `configure_measurements` form; a first reading sent to InfluxDB asks for the connection), `sync_schedule`, `influxdb_version` (only when routing uses InfluxDB) and `backfill` (starts at once, changes no option), then `save`. Save stores every change at once and Home Assistant reloads the entry; there is no update listener.
 
 Use HA's standard error keys (`invalid_auth`, `cannot_connect`, `unknown`, etc.) where they apply. Custom keys for domain-specific issues (e.g. `unknown_meter`).
 

@@ -40,19 +40,32 @@ GSRN = "123456789012345678"
 RT = KNOWN_READING_TYPES[0].name
 EMPTY = {"usagePoint": GSRN, "intervalBlocks": []}
 POINT = {CONF_IDENTIFIKATOR: GSRN, CONF_NAZIV: "Home", CONF_ROUTING: {RT: [SINK_STATISTICS]}}
+METER = {CONF_IDENTIFIKATOR: GSRN, CONF_NAZIV: "Home"}  # a version 3 point: no routing
 NOW = "2026-12-05T08:00:00+00:00"  # synced up to (exclusive) 2026-12-05, after the 4 h cutoff
 
 
 def _entry(
-    hass: HomeAssistant, *, version: int = 2, routing: Any = None, scheduled: bool = True
+    hass: HomeAssistant,
+    *,
+    version: int = 3,
+    routing: Any = None,
+    scheduled: bool = True,
+    points: list[dict[str, Any]] | None = None,
+    **extra: Any,
 ) -> MockConfigEntry:
-    point = {**POINT, CONF_ROUTING: routing} if routing is not None else POINT
-    data = {CONF_TOKEN: "old-token", CONF_SERVER: SERVER_TEST, CONF_USAGE_POINTS: [point]}
+    """A version 3 entry (settings in its options), or one of an older version with everything
+    in its data, the routing inside each point."""
+    routing = routing if routing is not None else POINT[CONF_ROUTING]
+    data = {CONF_TOKEN: "old-token", CONF_SERVER: SERVER_TEST}
+    if version >= 3:
+        data[CONF_USAGE_POINTS] = [METER]
+        options = {CONF_ROUTING: routing, CONF_SYNC_ENABLED: scheduled, **extra}
+    else:
+        data[CONF_USAGE_POINTS] = points or [{**POINT, CONF_ROUTING: routing}]
+        data.update({CONF_SYNC_ENABLED: scheduled, **extra})
+        options = {}
     entry = MockConfigEntry(
-        domain=DOMAIN,
-        version=version,
-        title="Moj Elektro Stats",
-        data={**data, CONF_SYNC_ENABLED: scheduled},
+        domain=DOMAIN, version=version, title="Moj Elektro Stats", data=data, options=options
     )
     entry.add_to_hass(hass)
     return entry
@@ -199,7 +212,7 @@ async def test_reconfigure_changes_the_token_and_server(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert (entry.data[CONF_TOKEN], entry.data[CONF_SERVER]) == ("other", SERVER_PROD)
-    assert entry.data[CONF_USAGE_POINTS] == [POINT]
+    assert entry.data[CONF_USAGE_POINTS] == [METER]
 
 
 @pytest.mark.ha
@@ -281,9 +294,46 @@ async def test_a_version_1_entry_is_migrated(
     entry = _entry(hass, version=1, routing=routing)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    assert entry.version == 2
-    assert entry.data[CONF_USAGE_POINTS][0][CONF_ROUTING] == migrated
+    assert entry.version == 3
+    assert entry.data[CONF_USAGE_POINTS] == [METER]
+    assert entry.options[CONF_ROUTING] == migrated
     assert entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.ha
+async def test_a_version_2_entry_moves_its_settings_to_the_options(
+    recorder_mock: object, hass: HomeAssistant, client: MagicMock
+) -> None:
+    influx = {"url": "http://influx:8086", "org": "home", "bucket": "elektro", "token": "t"}
+    entry = _entry(hass, version=2, scheduled=False, sync_time="09:30:00", influxdb=influx)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.version == 3
+    assert entry.data == {
+        CONF_TOKEN: "old-token",
+        CONF_SERVER: SERVER_TEST,
+        CONF_USAGE_POINTS: [METER],
+    }
+    assert entry.options == {
+        CONF_ROUTING: POINT[CONF_ROUTING],
+        CONF_SYNC_ENABLED: False,
+        "sync_time": "09:30:00",
+        "influxdb": influx,
+    }
+
+
+@pytest.mark.ha
+async def test_meters_routed_differently_are_not_migrated(
+    recorder_mock: object, hass: HomeAssistant, client: MagicMock
+) -> None:
+    other = {CONF_IDENTIFIKATOR: "2", CONF_NAZIV: "Shed", CONF_ROUTING: {RT: []}}
+    entry = _entry(hass, version=2, points=[POINT, other])
+    before = dict(entry.data)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.MIGRATION_ERROR
+    assert (entry.version, dict(entry.data), dict(entry.options)) == (2, before, {})
 
 
 @pytest.mark.ha
