@@ -240,5 +240,57 @@
     "store_too_new": {
       "message": "{name} was saved by a newer release of the integration (version {version}): install that release again, or restore a backup."
     }
+  },
+  "issues": {
+    "influxdb_auth": {
+      "title": "InfluxDB rejected the token for {name}",
+      "fix_flow": {
+        "step": {
+          "influxdb_v2": {
+            "title": "Update the InfluxDB token",
+            "description": "InfluxDB rejected the stored token. Enter an InfluxDB API token with write access (adjust the connection if it changed).",
+            "data": {
+              "url": "URL",
+              "org": "Organization",
+              "bucket": "Bucket",
+              "token": "Token"
+            },
+            "data_description": {
+              "url": "e.g. http://localhost:8086",
+              "org": "InfluxDB organization.",
+              "bucket": "InfluxDB bucket to write into.",
+              "token": "InfluxDB API token with write access."
+            }
+          },
+          "influxdb_v1": {
+            "title": "Update the InfluxDB login",
+            "description": "InfluxDB rejected the stored login. Enter the username and password for the Home Assistant InfluxDB add-on (InfluxDB 1.x).",
+            "data": {
+              "url": "URL",
+              "database": "Database",
+              "retention_policy": "Retention policy",
+              "username": "Username",
+              "password": "Password"
+            },
+            "data_description": {
+              "url": "e.g. http://a0d7b954-influxdb:8086",
+              "database": "InfluxDB database name (the add-on default is homeassistant).",
+              "retention_policy": "Usually autogen.",
+              "username": "InfluxDB username from the add-on's logins.",
+              "password": "InfluxDB password for that user."
+            }
+          }
+        },
+        "error": {
+          "invalid_influx_auth": "Invalid InfluxDB token",
+          "cannot_connect_influx": "Cannot reach InfluxDB",
+          "unknown_database": "Database not found on the InfluxDB server",
+          "unknown_influx": "Unexpected InfluxDB error"
+        },
+        "abort": {
+          "not_configured": "This entry no longer uses InfluxDB; nothing to fix."
+        }
+      }
+    }
   }
 }

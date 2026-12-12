@@ -13,11 +13,24 @@ from freezegun.api import FrozenDateTimeFactory
 from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_RECONFIGURE, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.setup import async_setup_component
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed, flush_store
+from pytest_homeassistant.components.repairs import (
+    process_repair_fix_flow,
+    start_repair_fix_flow,
+)
 
 from custom_components.mojelektro_stats.const import (
     CONF_IDENTIFIKATOR,
+    CONF_INFLUXDB,
+    CONF_INFLUXDB_API_VERSION,
+    CONF_INFLUXDB_BUCKET,
+    CONF_INFLUXDB_ORG,
+    CONF_INFLUXDB_TOKEN,
+    CONF_INFLUXDB_URL,
     CONF_NAZIV,
     CONF_ROUTING,
     CONF_SERVER,
@@ -25,11 +38,17 @@ from custom_components.mojelektro_stats.const import (
     CONF_TOKEN,
     CONF_USAGE_POINTS,
     DOMAIN,
+    INFLUXDB_V2,
     SERVER_PROD,
     SERVER_TEST,
+    SINK_INFLUXDB,
     SINK_STATISTICS,
 )
-from custom_components.mojelektro_stats.coordinator import MojElektroDataUpdateCoordinator
+from custom_components.mojelektro_stats.coordinator import (
+    INFLUXDB_AUTH_ISSUE,
+    MojElektroDataUpdateCoordinator,
+)
+from custom_components.mojelektro_stats.sinks.influxdb import InfluxDBAuthError
 from custom_components.mojelektro_stats.sync_store import sync_store_key
 from mojelektro_api import KNOWN_READING_TYPES, AuthError, NotFoundError, TransportError
 
@@ -41,6 +60,35 @@ METER = {CONF_IDENTIFIKATOR: GSRN, CONF_NAZIV: "Home"}  # a version 3 point: no 
 # The waits after a failure (15, 30, 60, 120 minutes, give or take a tenth), with room for that.
 WAITS = [timedelta(minutes=minutes * 1.1) for minutes in (15, 30, 60, 120)]
 NOW = "2026-12-05T08:00:00+00:00"  # synced up to (exclusive) 2026-12-05, after the 4 h cutoff
+INFLUX_V2 = {
+    CONF_INFLUXDB_API_VERSION: INFLUXDB_V2,
+    CONF_INFLUXDB_URL: "http://influx:8086",
+    CONF_INFLUXDB_ORG: "home",
+    CONF_INFLUXDB_BUCKET: "elektro",
+    CONF_INFLUXDB_TOKEN: "stale-token",
+}
+
+
+def _issue_id(entry: MockConfigEntry) -> str:
+    return f"{INFLUXDB_AUTH_ISSUE}_{entry.entry_id}"
+
+
+async def _fail_influxdb_once(
+    hass: HomeAssistant,
+    coordinator: MojElektroDataUpdateCoordinator,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Drive one sync whose sink refuses its token, as the InfluxDB sink does on a 401/403.
+
+    Ticks a day first so the daily window is non-empty (setup already synced up to the cutoff).
+    """
+    freezer.tick(timedelta(days=1))
+    with patch(
+        "custom_components.mojelektro_stats.coordinator.Dispatcher.dispatch",
+        side_effect=ConfigEntryAuthFailed("InfluxDB rejected the token"),
+    ):
+        await coordinator.async_refresh()
+    await hass.async_block_till_done()
 
 
 def _entry(
@@ -392,3 +440,138 @@ async def test_an_entry_gets_its_meter_as_its_unique_id(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert (entry.minor_version, entry.unique_id) == (2, None if taken else GSRN)
+
+
+# A rejected InfluxDB token is not the account's (Moj Elektro) token: it lives in the entry's
+# options, so Home Assistant reauth would ask for the wrong one. The coordinator raises a repair
+# whose fix flow re-enters and validates the InfluxDB token, then reloads the entry.
+
+
+@pytest.mark.ha
+@pytest.mark.freeze_time(NOW)
+async def test_a_rejected_influxdb_token_raises_a_repair_not_reauth(
+    recorder_mock: object, hass: HomeAssistant, client: MagicMock, freezer: FrozenDateTimeFactory
+) -> None:
+    entry = _entry(hass, scheduled=False, routing={RT: [SINK_INFLUXDB]}, influxdb=INFLUX_V2)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    await _fail_influxdb_once(hass, entry.runtime_data, freezer)
+
+    assert not entry.runtime_data.last_update_success  # the cycle failed: it backs off and retries
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)  # not HA reauth
+    assert ir.async_get(hass).async_get_issue(DOMAIN, _issue_id(entry)) is not None
+
+
+@pytest.mark.ha
+@pytest.mark.freeze_time(NOW)
+async def test_a_recovered_influxdb_sync_clears_the_repair(
+    recorder_mock: object, hass: HomeAssistant, client: MagicMock, freezer: FrozenDateTimeFactory
+) -> None:
+    entry = _entry(hass, scheduled=False, routing={RT: [SINK_INFLUXDB]}, influxdb=INFLUX_V2)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    await _fail_influxdb_once(hass, entry.runtime_data, freezer)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, _issue_id(entry)) is not None
+
+    freezer.tick(timedelta(days=1))
+    await entry.runtime_data.async_refresh()  # the sink accepts the token again
+    await hass.async_block_till_done()
+    assert entry.runtime_data.last_update_success
+    assert ir.async_get(hass).async_get_issue(DOMAIN, _issue_id(entry)) is None
+
+
+# The fix flow is exercised over the repairs HTTP API with the issue raised directly: the
+# coordinator path that raises it is covered above, and driving it would advance the frozen clock
+# past the admin token's lifetime (a 401 on the fix request).
+
+
+def _raise_influxdb_issue(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    """Raise the repair exactly as the coordinator does on a rejected InfluxDB token."""
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        _issue_id(entry),
+        is_fixable=True,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key=INFLUXDB_AUTH_ISSUE,
+        translation_placeholders={"name": entry.title},
+        data={"entry_id": entry.entry_id},
+    )
+
+
+@pytest.mark.ha
+async def test_the_repair_fix_flow_updates_the_influxdb_token_and_reloads(
+    recorder_mock: object, hass: HomeAssistant, client: MagicMock, hass_client: Any
+) -> None:
+    entry = _entry(hass, scheduled=False, routing={RT: [SINK_INFLUXDB]}, influxdb=INFLUX_V2)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    _raise_influxdb_issue(hass, entry)
+    assert await async_setup_component(hass, "repairs", {})
+    http = await hass_client()
+
+    result = await start_repair_fix_flow(http, DOMAIN, _issue_id(entry))
+    assert result["step_id"] == "influxdb_v2"
+    with patch("custom_components.mojelektro_stats.config_flow._validate_influxdb", return_value=7):
+        result = await process_repair_fix_flow(
+            http,
+            result["flow_id"],
+            json={
+                CONF_INFLUXDB_URL: "http://influx:8086",
+                CONF_INFLUXDB_ORG: "home",
+                CONF_INFLUXDB_BUCKET: "elektro",
+                CONF_INFLUXDB_TOKEN: "fresh-token",
+            },
+        )
+    assert result["type"] == "create_entry"
+    await hass.async_block_till_done()
+    assert entry.options[CONF_INFLUXDB][CONF_INFLUXDB_TOKEN] == "fresh-token"
+    assert entry.state is ConfigEntryState.LOADED
+    assert ir.async_get(hass).async_get_issue(DOMAIN, _issue_id(entry)) is None
+
+
+@pytest.mark.ha
+async def test_the_repair_fix_flow_reshows_the_form_on_a_wrong_token(
+    recorder_mock: object, hass: HomeAssistant, client: MagicMock, hass_client: Any
+) -> None:
+    entry = _entry(hass, scheduled=False, routing={RT: [SINK_INFLUXDB]}, influxdb=INFLUX_V2)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    _raise_influxdb_issue(hass, entry)
+    assert await async_setup_component(hass, "repairs", {})
+    http = await hass_client()
+
+    result = await start_repair_fix_flow(http, DOMAIN, _issue_id(entry))
+    with patch(
+        "custom_components.mojelektro_stats.config_flow._validate_influxdb",
+        side_effect=InfluxDBAuthError("nope"),
+    ):
+        result = await process_repair_fix_flow(
+            http,
+            result["flow_id"],
+            json={
+                CONF_INFLUXDB_URL: "http://influx:8086",
+                CONF_INFLUXDB_ORG: "home",
+                CONF_INFLUXDB_BUCKET: "elektro",
+                CONF_INFLUXDB_TOKEN: "still-bad",
+            },
+        )
+    assert result["type"] == "form"
+    assert result["errors"] == {"base": "invalid_influx_auth"}
+    assert entry.options[CONF_INFLUXDB][CONF_INFLUXDB_TOKEN] == "stale-token"  # unchanged
+
+
+@pytest.mark.ha
+async def test_the_repair_fix_flow_aborts_when_influxdb_is_gone(
+    recorder_mock: object, hass: HomeAssistant, client: MagicMock, hass_client: Any
+) -> None:
+    entry = _entry(hass, scheduled=False)  # no InfluxDB in the options any more
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    _raise_influxdb_issue(hass, entry)
+    assert await async_setup_component(hass, "repairs", {})
+    http = await hass_client()
+
+    result = await start_repair_fix_flow(http, DOMAIN, _issue_id(entry))
+    assert result["type"] == "abort"
+    assert result["reason"] == "not_configured"

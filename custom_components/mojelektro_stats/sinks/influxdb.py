@@ -11,8 +11,10 @@ same readings is idempotent during normal sync. Manual backfill passes a
 `replace_window` so existing points in that half-open date range are deleted
 before the write.
 
-401/403 from InfluxDB -> ConfigEntryAuthFailed so HA prompts the user to
-re-enter the InfluxDB token via the OptionsFlow.
+401/403 from InfluxDB -> ConfigEntryAuthFailed. The coordinator turns that into a repair
+issue whose fix flow (repairs.py) re-enters and validates the InfluxDB token -- not Home
+Assistant reauth, which asks for the Moj Elektro token (the InfluxDB token lives in the
+entry's options, not its connection).
 """
 
 from __future__ import annotations
