@@ -1,0 +1,51 @@
+name: release-on-merge
+
+# This integration's own workflow (not from ha-integration-kit): it gates releases behind a pull
+# request. On a merge to main, if custom_components/<domain>/manifest.json names a version that has
+# no tag yet, it tags it vX.Y.Z. That tag drives the kit's release.yaml (CI -> build -> publish),
+# which is left exactly as the kit ships it.
+#
+# To release: open a PR that bumps the version in manifest.json (and any [tool.kit.release] stamp)
+# and adds the matching "## X.Y.Z" section to CHANGELOG.md. ci.yaml runs on the PR and is the gate;
+# merging it tags and publishes. main must be protected (required status checks and "require
+# branches to be up to date before merging") so the merge commit is exactly what CI tested.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create and push the release tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # zizmor: ignore[artipacked] the tag job needs the token to push the tag
+        with:
+          fetch-depth: 0 # all tags, so the "already tagged?" check sees them
+      - name: Read the version from manifest.json
+        id: manifest
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import glob, json
+
+          (path,) = glob.glob("custom_components/*/manifest.json")
+          data = json.load(open(path))
+          print(f"tag=v{data['version']}")
+          print(f"name={data['name']}")
+          PY
+      - name: Tag the release when manifest.json's version is new
+        env:
+          TAG: ${{ steps.manifest.outputs.tag }}
+          NAME: ${{ steps.manifest.outputs.name }}
+        run: |
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "${TAG} already exists; nothing to release"
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              tag --annotate "${TAG}" --message "${NAME} ${TAG#v}"
+          git push origin "${TAG}"
