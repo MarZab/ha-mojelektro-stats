@@ -240,5 +240,57 @@
     "store_too_new": {
       "message": "{name} je shranila novejša različica integracije (različica {version}): znova namestite to različico ali obnovite varnostno kopijo."
     }
+  },
+  "issues": {
+    "influxdb_auth": {
+      "title": "InfluxDB je zavrnil žeton za {name}",
+      "fix_flow": {
+        "step": {
+          "influxdb_v2": {
+            "title": "Posodobite žeton InfluxDB",
+            "description": "InfluxDB je zavrnil shranjeni žeton. Vnesite API žeton InfluxDB s pravico pisanja (po potrebi prilagodite povezavo).",
+            "data": {
+              "url": "URL",
+              "org": "Organizacija",
+              "bucket": "Bucket",
+              "token": "Žeton"
+            },
+            "data_description": {
+              "url": "npr. http://localhost:8086",
+              "org": "Organizacija InfluxDB.",
+              "bucket": "Bucket InfluxDB za zapisovanje.",
+              "token": "API žeton InfluxDB s pravico pisanja."
+            }
+          },
+          "influxdb_v1": {
+            "title": "Posodobite prijavo v InfluxDB",
+            "description": "InfluxDB je zavrnil shranjeno prijavo. Vnesite uporabniško ime in geslo za dodatek InfluxDB (InfluxDB 1.x).",
+            "data": {
+              "url": "URL",
+              "database": "Baza",
+              "retention_policy": "Pravilnik hrambe",
+              "username": "Uporabniško ime",
+              "password": "Geslo"
+            },
+            "data_description": {
+              "url": "npr. http://a0d7b954-influxdb:8086",
+              "database": "Ime baze InfluxDB (privzeto homeassistant).",
+              "retention_policy": "Običajno autogen.",
+              "username": "Uporabniško ime InfluxDB.",
+              "password": "Geslo za tega uporabnika."
+            }
+          }
+        },
+        "error": {
+          "invalid_influx_auth": "Neveljaven InfluxDB žeton",
+          "cannot_connect_influx": "Povezava z InfluxDB ni mogoča",
+          "unknown_database": "Baze ni mogoče najti na strežniku InfluxDB",
+          "unknown_influx": "Nepričakovana napaka InfluxDB"
+        },
+        "abort": {
+          "not_configured": "Ta vnos ne uporablja več InfluxDB; ni kaj popraviti."
+        }
+      }
+    }
   }
 }

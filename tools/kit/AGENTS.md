@@ -312,6 +312,114 @@ More: https://marzab.github.io/ha-integration-kit/backend/assist/
 
 More: https://marzab.github.io/ha-integration-kit/backend/http/
 
+## Pictures (imaging feature)
+
+- `_kit/imaging.py` is the `imaging` feature: render a picture to a size and keep the results in an
+  on-disk cache. Pillow ships with Home Assistant, so it adds no dependency.
+- `render(path, width, height, fit="cover", *, use_crop=False, progressive=False)` returns JPEG
+  bytes — baseline by default (the widely decodable default; some small displays, such as ESPHome's,
+  decode only baseline), progressive with `progressive=True`. For a palette or another format a
+  caller encodes `prepare()`'s image itself.
+- `prepare(...)` returns the fitted RGB `Image.Image`, for a caller that encodes it itself (a
+  display palette, another format, a progressive JPEG). `use_crop=True` reads and applies a stored
+  crop (an editor convention, e.g. Adobe Camera Raw); off by default, so a consumer with no such
+  crop is left uncropped and an editor can draw a new one on.
+- EXIF orientation is always applied; the crop (from XMP metadata) only with `use_crop`, so a render
+  is faithful. Only the read side of the metadata is here; writing it (lossless rotate and crop) is
+  an editor the integration builds on top.
+- `fit` is `"cover"` (exactly width x height, overhang cut) or `"contain"` (fit inside, aspect
+  kept, a small source scaled up); any other value is `ImageError("picture_invalid_fit")`, and a
+  width or height that is not positive is `ImageError("picture_invalid_size")`.
+- A picture over `MAX_PIXELS` (50 MP) is `ImageError("picture_too_large", limit=...)`; a JPEG is
+  decoded reduced before the check, so an oversized JPEG that scales down renders instead.
+- `ImageError(key, **placeholders)` carries a translation key, not a message. Keys and
+  placeholders: `picture_unreadable` (name, error), `picture_too_large` (name, megapixels, limit),
+  `picture_invalid_fit` (fit, allowed), `picture_invalid_size` (width, height). The integration's
+  runtime maps it to a translated Home Assistant error; `translations/en.json` has each key it
+  surfaces under `exceptions`.
+- `VariantCache(directory, limit_bytes)` (in `_kit/variants.py`, the shared cache brought by
+  imaging or the video feature) keeps one JPEG per (source path, size, mtime, width, height,
+  fit[, extra], version), aged out least-recently-used within the budget. A budget of 0 turns it
+  off; size it above the working set or a repeating scan thrashes.
+- `render_variant(cache, source, w, h, fit="cover", *, use_crop=False, progressive=False, extra="", store=True)`
+  is the one call for the common case: it computes the key (folding imaging's `VERSION`) and renders
+  for you (no repeating of source/size/fit), with `use_crop` and `progressive` folded into the key.
+  A concurrent burst for one key renders once.
+- `cache.get(source, w, h, fit, make, extra="", *, store=True, version="1")` returns a
+  `Variant(data, key, hit)` from the cache or made by `make()` now; use it when the variant is not
+  `render()`'s plain output. `store=False` makes it without storing (one-off pictures); `extra`
+  adds to the key; `version` is the producer's own (imaging passes its `VERSION`). A missing source
+  is `ImageError("picture_unreadable")`, as with `render()`.
+- The cache removes only files named like its own (a 64-hex `.jpg`) and its own temp files;
+  `usage()`, `evict(keep=...)` and `clear()` manage it. Keep it under `.cache/<domain>/` so backups
+  skip it and the integration's removal clears it.
+- Each producer folds its own `VERSION` into the key through `version=`; bump imaging's `VERSION`
+  when `render()` output changes, so old imaging variants age out and browsers fetch the new picture
+  at a new key, while another producer's (video's) variants in the same cache are untouched.
+- The module does not import Home Assistant and does not import `pillow_heif`. For HEIC a component
+  adds `pillow-heif` to the manifest (and pins it in the test group) and calls
+  `pillow_heif.register_heif_opener()` once at setup; without it a HEIC is `picture_unreadable`.
+
+More: https://marzab.github.io/ha-integration-kit/backend/imaging/
+
+## Video (video feature)
+
+- `_kit/video.py` is the `video` feature. The reading half (`inspect`, `still_image_time`) is
+  standard library only — no ffmpeg, no Home Assistant, no dependency. The deriving half (`poster`,
+  `transcode`, `motion`) runs ffmpeg; the feature adds `ffmpeg` to the manifest's dependencies.
+- `inspect(path)` returns a `VideoInfo(content_type, brand, codec, width, height, duration,
+  created, rotation)`, read from `ftyp`/`mvhd`/`tkhd`/`stsd` without decoding a frame. `content_type`
+  is `video/quicktime` or `video/mp4`; `codec` is the sample format (`avc1` H.264, `hvc1`/`hev1`
+  HEVC); `width`/`height` are display pixels (swapped for a 90/270 rotation); `created` is a UTC
+  datetime or `None`; `rotation` is the track-header matrix's quarter-turn (0/90/180/270, else 0).
+- `inspect` raises `VideoError(key, **placeholders)` — a translation key, like imaging's
+  `ImageError`: `video_unreadable` (name, error) for a file that is not a readable video,
+  `video_too_large` (name, limit) over `MAX_BYTES` (2 GiB). Put each key under `exceptions` in
+  `translations/en.json`.
+- `still_image_time(path)` returns the Live Photo hero-frame time in seconds, or `None`. The hero
+  frame is marked by the sample POSITION (presentation time) of the metadata sample carrying
+  `com.apple.quicktime.still-image-time`, not by its value (a `0xFF` sentinel). It reads the key
+  from the `mebx`/`keys` sample description and the sample's time from `stts`/`stsz`/`stsc`/`stco`,
+  then maps that media time through the track's edit list (`edts`/`elst`) onto the movie timeline —
+  so a real iPhone Live Photo, whose single sample is positioned by a leading empty (dwell) edit,
+  reads the dwell's duration as the hero time, not 0.
+- `still_image_time` never guesses and never raises: a plain clip or a metadata-track layout it
+  does not recognise is `None`. Writing `still-image-time` (the hero-frame editor) is the
+  integration's, built on top of this read side.
+- `ffmpeg_binary(hass)` returns the ffmpeg binary from Home Assistant's ffmpeg integration
+  (`get_ffmpeg_manager(hass).binary`); it is the only Home Assistant import, lazy, so the reading
+  half imports without Home Assistant. Pass it to `poster`/`transcode`/`motion`. They block (they
+  run ffmpeg), so a Home Assistant caller runs them in the executor.
+- `poster(cache, source, ffmpeg, width, height, *, at=None, store=True, ignore_editlist=False)`
+  renders a baseline-JPEG still at `width`x`height` (cover), `at` defaulting to `still_image_time()`
+  else the clip midpoint; a non-positive size is `video_invalid_size`. `ignore_editlist=True` grabs
+  on the media timeline, so a trimmed clip's frames outside its presented window are reachable (an
+  editor's scrubber); it is a distinct cache key from the default.
+- `transcode(cache, source, ffmpeg, *, long_edge, crf, maxrate=None, store=True)` makes a faststart
+  H.264/MP4 at a caller-chosen long edge and CRF (clamped to generic cost guards ~144..2160 px and
+  0..51), optional bitrate cap; size/quality/cap are in the key. The caller sets the `video/mp4`
+  content type from the `Variant`.
+- `transcode_tier(cache, source, ffmpeg, tier="preview", *, store=True)` is the thin convenience
+  over `transcode` for a shared `TIERS` preset — `preview` (≤ 480, low bitrate) or `full` (≤ 1080).
+  A name not in `TIERS` is `video_invalid_tier`. Presets are shared values, not single-consumer
+  policy; a one-off size goes to `transcode` directly.
+- `motion(cache, source, ffmpeg, *, width, height, fps=None, count=None, start=0.0, duration=None,
+  store=True, ignore_editlist=False)` returns a `Motion` of baseline-JPEG frames sampled from the
+  clip at the caller's size. Give exactly one of `fps` (a real-time loop) or `count` (an
+  evenly-spaced filmstrip); both or neither is `video_invalid_motion`. All args clamped to cost
+  guards. `ignore_editlist=True` samples on the media timeline (a trimmed clip's full range), a
+  distinct cache key. `Motion.frame(i)` is one frame; it is a SEQUENCE, never a container. Panel
+  geometry (tile size, fps) lives at the edge.
+- An ffmpeg failure is `video_transcode_failed` (name, error). Put `video_transcode_failed`,
+  `video_invalid_tier`, `video_invalid_size` and `video_invalid_motion` under `exceptions` in
+  `translations/en.json`.
+- Posters, transcodes and motion frames share imaging's on-disk `VariantCache` (`_kit/variants.py`,
+  brought by imaging or video), single-flight (a burst for one key runs ffmpeg once); each producer
+  folds its own `VERSION` (video's is `VIDEO_VERSION`), so one producer's change never evicts
+  another's variants.
+
+More: https://marzab.github.io/ha-integration-kit/backend/video/
+
 ## Connection
 
 - `_kit/connection.py` (`connection` feature): `ConnectionFlow` is the config flow, with

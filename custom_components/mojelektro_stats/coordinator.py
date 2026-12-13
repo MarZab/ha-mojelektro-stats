@@ -29,6 +29,7 @@ from typing import Any, Final
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -62,6 +63,15 @@ BACKOFF: Final = Backoff(first=timedelta(minutes=15), longest=timedelta(hours=4)
 """After a failed sync: 15 and 30 minutes, 1 and 2 hours, then every 4 hours (give or take a
 tenth, so that installations do not all ask at once)."""
 _SAVE_DELAY_S: Final = 1
+
+INFLUXDB_AUTH_ISSUE: Final = "influxdb_auth"
+"""The repair raised when the InfluxDB sink's token is rejected. One issue per entry
+(``influxdb_auth_<entry_id>``); the translations live under this key (repairs.py)."""
+
+
+def influxdb_issue_id(entry_id: str) -> str:
+    """The repair's per-entry issue id. Shared with repairs.py."""
+    return f"{INFLUXDB_AUTH_ISSUE}_{entry_id}"
 
 
 class MojElektroDataUpdateCoordinator(KitCoordinator[None]):
@@ -154,6 +164,15 @@ class MojElektroDataUpdateCoordinator(KitCoordinator[None]):
 
                 try:
                     await self.dispatcher.dispatch(gsrn, readings, dict(routing))
+                except ConfigEntryAuthFailed as exc:
+                    # A sink (InfluxDB) rejected its token. That token is in the entry's
+                    # options, not its connection, so this is a repair the user fixes by
+                    # re-entering it (repairs.py) — not Home Assistant reauth, which asks for
+                    # the Moj Elektro token. Fail the cycle so it backs off and retries.
+                    _LOGGER.warning("A sink rejected its credentials for %s: %s", gsrn, exc)
+                    self._raise_influxdb_issue()
+                    failures.append(exc)
+                    return
                 except Exception as exc:
                     _LOGGER.exception("Sink failure for %s", gsrn)
                     failures.append(exc)
@@ -170,6 +189,26 @@ class MojElektroDataUpdateCoordinator(KitCoordinator[None]):
 
         if failures:
             raise UpdateFailed(str(failures[0]))
+
+        # A clean cycle means the sink took its token: clear any outstanding repair.
+        if (entry := self.config_entry) is not None:
+            ir.async_delete_issue(self.hass, DOMAIN, influxdb_issue_id(entry.entry_id))
+
+    def _raise_influxdb_issue(self) -> None:
+        """Raise the fixable repair for a rejected InfluxDB token (repairs.py fixes it)."""
+        entry = self.config_entry
+        if entry is None:
+            return
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            influxdb_issue_id(entry.entry_id),
+            is_fixable=True,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key=INFLUXDB_AUTH_ISSUE,
+            translation_placeholders={"name": entry.title},
+            data={"entry_id": entry.entry_id},
+        )
 
     async def async_backfill_from(self, start: date) -> int:
         """Manual backfill triggered from the OptionsFlow.
