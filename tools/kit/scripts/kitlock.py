@@ -60,13 +60,15 @@ def answers(root: Path) -> dict[str, str]:
 
 def features(root: Path) -> set[str]:
     """The features the component's kit was written for (the panel answer is one of them),
-    `frontend` (the frontend build) with the panel or cards, and `websocket` with the panel (its
-    starter command is one)."""
+    `frontend` (the frontend build) with the panel or cards, `websocket` with the panel (its
+    starter command is one), and `variants` (the shared variant cache) with imaging or video."""
     have = {name for name, value in answers(root).items() if value.lower() == "true"}
     if have & {"panel", "cards"}:
         have.add("frontend")
     if "panel" in have:
         have.add("websocket")
+    if have & {"imaging", "video"}:
+        have.add("variants")
     return have
 
 
@@ -145,6 +147,7 @@ DEPENDENCIES = {
     "frontend.py": ("frontend", "http"),
     "panel.py": ("frontend", "http", "panel_custom", "websocket_api"),
     "http.py": ("http",),
+    "video.py": ("ffmpeg",),  # the ffmpeg half runs Home Assistant's ffmpeg integration binary
 }
 
 

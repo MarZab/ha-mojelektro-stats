@@ -1,5 +1,5 @@
 # Answers to ha-integration-kit; `mise run kit:update` reads them. Do not edit by hand.
-_commit: v2026.12.0.4
+_commit: v2026.12.2
 _src_path: gh:MarZab/ha-integration-kit
 codeowner: MarZab
 description: Electricity readings from Moj Elektro (Slovenia) into Home Assistant
