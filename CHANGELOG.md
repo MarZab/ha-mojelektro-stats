@@ -2,6 +2,16 @@
 
 All notable changes to the Moj Elektro Stats integration. Versions follow [SemVer](https://semver.org); pre-releases (`X.Y.ZbN`, `X.Y.ZrcN`) go to the HACS beta channel.
 
+## 1.3.0
+
+### Fixed
+
+- **A rejected InfluxDB token no longer asks for your Moj Elektro token.** The InfluxDB token is part of the integration's settings, not its account, so when InfluxDB rejects it (401/403) Home Assistant now raises a repair — Settings > Devices & services > Moj Elektro Stats, then **Fix** — that asks only for the InfluxDB connection (v1 or v2, prefilled from the current settings), instead of starting a reconfigure for the Moj Elektro API token. The daily sync keeps retrying with backoff meanwhile, logging the outage once, and a sync that succeeds clears the repair on its own.
+
+### Changed
+
+- **Home Assistant 2026.12.2.** The tests and the dev Home Assistant move to 2026.12.2 ([ha-integration-kit](https://marzab.github.io/ha-integration-kit/) v2026.12.2); the integration still supports 2026.12.0 and up.
+
 ## 1.2.0
 
 ### Fixed
