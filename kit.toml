@@ -1,7 +1,38 @@
 # ha-integration-kit's settings for this component. It is this component's own file:
-# kit updates read it and keep it.
+# kit updates read it and keep it. Change a setting here, then `mise run kit:update` writes the
+# files it chooses.
 #
 # features: the kit's parts it uses: panel, websocket, actions, database, grants, assist,
-# entities, http, cards, connection, dev, next_ha. Add one, then `mise run kit:update` writes its kit files. Features are not
-# removed: the update warns about kit files the component's code does not use.
-features = ["connection", "dev", "next_ha"]
+# entities, http, cards, imaging, video, connection, dev. Add one, then `mise run kit:update`
+# writes its kit files. Features are not removed: the update notes the ones the component's
+# code does not use yet.
+features = ["connection", "dev"]
+
+# The repository's URL: manifest.json's documentation link (and issue tracker on GitHub).
+repository = "https://github.com/MarZab/ha-mojelektro-stats"
+
+# How `mise run release` releases: "tag" (the release commit and its tag pushed to the default
+# branch; the tag is the release), "github" (the same, and release.yaml publishes a GitHub
+# release), "github-pr" (through a pull request: its merge tags and publishes) or "none" (not
+# released: no release task). "github" and "github-pr" need [ci.github].
+release = "github-pr"
+
+# CI (docs: Releases and CI): every ci:* task, each a job of its own, on pushes to main, pull
+# requests and every release; every weekly:* task weekly.
+#   checks: the kit's ci:* tasks: "check" (mise run check), "oldest-ha" (the tests on the
+#     oldest Home Assistant), "hassfest". Your own go in tools/tasks/ci/.
+#   weekly: the kit's weekly:* tasks: "stable", "beta" (the tests on the newest Home Assistant
+#     release, beta). Your own go in tools/tasks/weekly/.
+# One block per CI service. No block: no CI (`mise run --jobs 1 "ci:*"` here).
+# [ci.github]: GitHub Actions; steps: GitHub's own features, each on its own: "hacs" (hacs.json
+#   and its validation), "codeql", "dependabot" (security updates only), "dependency_review",
+#   "scorecard" (OpenSSF Scorecard), "windows" (the tasks, not the tests, on Windows). New
+#   components start with all but "scorecard" and "windows". pull_request: the steps a pull
+#   request waits for too, of "hacs", "codeql" and "dependency_review" (they run on pushes to main either way).
+[ci]
+checks = ["check", "oldest-ha", "hassfest"]
+weekly = ["stable", "beta"]
+
+[ci.github]
+steps = ["hacs", "codeql", "dependabot", "dependency_review"]
+pull_request = []

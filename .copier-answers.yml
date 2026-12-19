@@ -9,7 +9,6 @@ domain: mojelektro_stats
 features:
 - connection
 - dev
-- next_ha
 github_repo: MarZab/ha-mojelektro-stats
 ha_version: 2026.12.0
 integration_type: service
