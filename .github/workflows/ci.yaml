@@ -1,8 +1,12 @@
 # From ha-integration-kit: `mise run kit:update` rewrites this file.
 name: ci
 
-# Lint, types and tests (mise run check), the tests on the oldest Home Assistant supported,
-# Home Assistant's hassfest and HACS validation.
+# Every ci:* task (the kit's, kit.toml's [ci] checks, and the component's in tools/tasks/ci/),
+# each a job of its own named as the task, HACS's validation and the tasks on Windows
+# ([ci.github] steps: hacs, windows). HACS's validation runs on a pull request only when
+# [ci.github] pull_request names it.
+# The first job lists them (tools/kit/scripts/ci_settings.py); a job with nothing to run is
+# skipped, which counts as passed where a check is required.
 # Run it by hand (Actions, Run workflow) to check against new hassfest or HACS rules without a push.
 # release.yaml runs it on a release tag before anything is published.
 on:
@@ -15,42 +19,62 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request stops the run of the older one. Every other run (main, a release
+# tag, by hand) is a group of its own and always finishes.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
-  check:
+  settings:
     runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.read.outputs.run }}
+      steps: ${{ steps.read.outputs.steps }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install: false # mise only: listing the tasks needs no tools
+      - id: read
+        run: python3 tools/kit/scripts/ci_settings.py >> "$GITHUB_OUTPUT"
+
+  # Each ci:* task, after `mise run setup -- --locked` (uv.lock must be as committed; a task may
+  # then change it, as a trial on another Home Assistant does, without committing). The dev Home
+  # Assistant's log when it fails (a task that started it: mise run dev:up).
+  run:
+    needs: settings
+    if: needs.settings.outputs.run != '[]'
+    name: ${{ matrix.task }}
+    strategy:
+      fail-fast: false
+      matrix:
+        task: ${{ fromJSON(needs.settings.outputs.run) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
-      UV_LOCKED: "1"  # the test group installed by check comes from uv.lock as committed
+      TASK: ${{ matrix.task }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
       - run: mise run setup -- --locked
-      - run: mise run check  # with the component's own check:<name> tasks
+      - run: mise run "$TASK"
+      - if: failure()
+        name: Home Assistant log
+        run: |
+          if mise tasks info dev:logs >/dev/null 2>&1; then
+            mise run dev:logs -- --no-color --tail 300 || true
+          fi
 
-  # The tests on the oldest Home Assistant hacs.json claims (nothing is committed; passes at once
-  # when that is the release the tests run on). Newer releases: next-home-assistant.yaml, weekly.
-  minimum:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-      - run: mise run setup
-      - run: mise run kit:ha -- minimum --trial
-
-  hassfest:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # hassfest and the HACS check follow their branches on purpose: the rules they check are
-      # Home Assistant's and HACS's current ones (as `mise run hassfest` takes the newest release).
-      - uses: home-assistant/actions/hassfest@master # zizmor: ignore[unpinned-uses]
-
+  # HACS's validation of the repository (the `hacs` step, which also brings hacs.json). It
+  # follows its branch on purpose: the rules are HACS's current ones.
   hacs:
+    needs: settings
+    if: contains(fromJSON(needs.settings.outputs.steps), 'hacs')
     runs-on: ubuntu-latest
     permissions: {}
     steps:
@@ -58,26 +82,23 @@ jobs:
         with:
           category: integration
 
-  # The component's end-to-end checks (its task e2e: `mise run e2e`) against the dev Home
-  # Assistant in Docker, when it has one and no e2e workflow of its own (.github/workflows/e2e.y*).
-  e2e:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+  # The tasks on Windows (the `windows` step, off by default): setup, the task list, lint and
+  # kit:status, for a component whose contributors work there. Not the tests: Home Assistant's
+  # test dependencies do not all build on Windows.
+  windows:
+    needs: settings
+    if: contains(fromJSON(needs.settings.outputs.steps), 'windows')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-      - id: has
-        run: |
-          if mise tasks info e2e >/dev/null 2>&1 && ! ls .github/workflows/e2e.y*ml >/dev/null 2>&1; then
-            echo "e2e=true" >> "$GITHUB_OUTPUT"
-          fi
-      - if: steps.has.outputs.e2e
-        run: |
-          if [ -f package.json ]; then mise run frontend:build; fi
-          mise run dev:up
-          mise run e2e
-      - if: always() && steps.has.outputs.e2e
-        name: Home Assistant log
-        run: mise run dev:logs -- --no-color --tail 300
+      - run: mise run setup -- --locked
+      - run: mise tasks
+      - run: mise run lint
+      - run: mise run kit:status

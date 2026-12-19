@@ -1,7 +1,7 @@
 # Tools
 
 `tools/kit/` is the kit's: `mise run kit:update` rewrites it, and `tests/kit/test_kit.py`
-fails when a file there was edited here. Everything else in `tools/` is this component's own and
+warns when a file there was edited here, and fails when one is missing. Everything else in `tools/` is this component's own and
 kit updates leave it alone.
 
 ## This component's tasks
@@ -30,8 +30,7 @@ on Windows), and make them executable (`chmod +x`):
 - `devha.py`: `from devha import DevHA`, the dev Home Assistant's client: login as dev/dev,
   REST, WebSocket, config, options and subentry flows, uploads; `DevHA(user="user")` logs in as
   the non-admin user/user;
-- `kit.py`: `run(*command)` (fails on an error, finds `npm.cmd` and the like on Windows),
-  `npm_ready()`.
+- `kit.py`: `run(*command)` (fails on an error, finds `.cmd` commands on Windows).
 
 ```python
 import sys
@@ -43,16 +42,15 @@ from devha import DevHA
 devenv.prepare()
 devenv.compose("up", "-d")
 ha = DevHA()
+ha.login()  # REST calls send no token before it
 ```
 
 A task that needs packages of its own says so in its shebang
 (`#!/usr/bin/env -S uv run --no-project --quiet --with <package> python`), or runs in the test
 group (`uv run --group test python`). A module several tasks share is a `.py` file there with
 no shebang and no execute bit: mise does not take it for a task (`from _common import ...`).
-A component from before file tasks turns each entry of its `tools/tasks.toml` into a file here
-(its `run` script becomes the file, its description and depends `#MISE` lines) and removes
-`tools/tasks.toml`: mise no longer reads it. Keep no `.toml` files in `tools/kit/` or
-`tools/tasks/`: newer mise reads every `.toml` in a task folder as task definitions.
+Keep no `.toml` files in `tools/kit/` or `tools/tasks/`: newer mise reads every `.toml` in a
+task folder as task definitions.
 
 Checks of the component's own (a second test suite, a linter) are tasks named `check:<name>`;
 `mise run check` and CI run them after the kit's.

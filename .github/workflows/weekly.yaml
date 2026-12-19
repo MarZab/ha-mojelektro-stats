@@ -1,0 +1,58 @@
+# From ha-integration-kit: `mise run kit:update` rewrites this file.
+name: weekly
+
+# Weekly, and by hand: every weekly:* task (the kit's, kit.toml's [ci] weekly, and the
+# component's in tools/tasks/weekly/), each a job of its own after `mise run setup -- --locked`,
+# as in ci.yaml. A failure is an early warning, not a broken main: move with
+# `mise run kit:ha -- <version>` once it is released.
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  settings:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      weekly: ${{ steps.read.outputs.weekly }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install: false # mise only: listing the tasks needs no tools
+      - id: read
+        run: python3 tools/kit/scripts/ci_settings.py >> "$GITHUB_OUTPUT"
+
+  run:
+    needs: settings
+    if: needs.settings.outputs.weekly != '[]'
+    name: ${{ matrix.task }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        task: ${{ fromJSON(needs.settings.outputs.weekly) }}
+    env:
+      TASK: ${{ matrix.task }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - run: mise run setup -- --locked
+      - run: mise run "$TASK"
+      - if: failure()
+        name: Home Assistant log
+        run: |
+          if mise tasks info dev:logs >/dev/null 2>&1; then
+            mise run dev:logs -- --no-color --tail 300 || true
+          fi

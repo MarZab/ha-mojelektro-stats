@@ -30,8 +30,10 @@ frontend version served in this run).
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterable
+import glob
 import logging
 from pathlib import Path
+import re
 import shutil
 from typing import Any
 
@@ -110,6 +112,18 @@ def _remove_folder(folder: Path, keep: set[Path]) -> None:
         shutil.rmtree(folder)
 
 
+# A VersionedStore's copy from before an upgrade (store.py): <key>.v<major>.<minor>.<time>.
+_UPGRADE_COPY = re.compile(r"\.v\d+\.\d+\.\d{8}T\d{6}$")
+
+
+def _remove_upgrade_copies(storage: str, key: str) -> None:
+    """Remove the copies a removed store's upgrades left next to it (they hold the same data,
+    and nothing would ever remove them). Runs in the executor."""
+    for path in Path(storage).glob(f"{glob.escape(key)}.v*"):
+        if path.is_file() and _UPGRADE_COPY.fullmatch(path.name[len(key) :]):
+            path.unlink()
+
+
 async def async_remove_data(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -135,6 +149,9 @@ async def async_remove_data(
 
     for store in entry_removed:
         await store.async_remove()
+        await hass.async_add_executor_job(
+            _remove_upgrade_copies, hass.config.path(".storage"), store.key
+        )
     for folder in folders:
         await hass.async_add_executor_job(_remove_folder, folder, keep)
     if last:

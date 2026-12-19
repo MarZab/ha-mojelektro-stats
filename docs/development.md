@@ -33,7 +33,7 @@ mise run dev:install           # load the integration there and add it
 mise run dev:down              # stop it
 mise run regen-reading-types   # refresh lib/reading_types.py from cassette
 mise run clean                 # remove caches
-mise run release -- beta       # bump + commit + tag + push (see ai-rules/git-and-release.md)
+mise run release beta          # a release pull request (see ai-rules/git-and-release.md)
 mise run kit:update            # ha-integration-kit's changes
 ```
 

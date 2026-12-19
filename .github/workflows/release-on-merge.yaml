@@ -1,0 +1,67 @@
+# From ha-integration-kit: `mise run kit:update` rewrites this file.
+name: release-on-merge
+
+# Releases through a pull request (release = "github-pr" in kit.toml). `mise run release <target>` pushes
+# a branch release-X.Y.Z; merging its pull request to main runs this. kit.py's release:tag tags
+# vX.Y.Z on the merge commit when the push brought that task's commit `Release vX.Y.Z`, the tag is
+# new and CHANGELOG.md has the version's section (any other push tags nothing: a new component's
+# first push, a version set by hand). The push job then makes and pushes the tag: the only job
+# with a token that can write, and it runs nothing but git.
+# Then release.yaml publishes it in the same run: GitHub starts no workflow for a tag pushed with
+# GITHUB_TOKEN. It does not run CI again: the pull request's checks are the gate, so protect main
+# (required checks, up to date before merging).
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      created: ${{ steps.tag.outputs.created }}
+      message: ${{ steps.tag.outputs.message }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the tags and the commits since the last one
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          cache: false # a release uses no cache
+      - id: tag
+        run: mise exec -- python3 tools/kit/scripts/kit.py release:tag  # CI only: no mise task
+  # The only job with a token that can write, and nothing but git runs in it: the tools the tag
+  # job installs (mise's action takes the job's token to download them) never see one.
+  push:
+    needs: tag
+    if: needs.tag.outputs.created == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tag this commit and push the tag
+        env:
+          TOKEN: ${{ github.token }}
+          TAG: ${{ needs.tag.outputs.tag }}
+          MESSAGE: ${{ needs.tag.outputs.message }}
+        run: |
+          git -c "user.name=github-actions[bot]" \
+            -c "user.email=41898282+github-actions[bot]@users.noreply.github.com" \
+            tag --annotate "${TAG}" --message "${MESSAGE}"
+          git push "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "refs/tags/${TAG}"
+
+  release:
+    needs: [tag, push]
+    if: needs.tag.outputs.created == 'true'
+    permissions:
+      contents: write # release.yaml's publish job creates the GitHub release
+    uses: ./.github/workflows/release.yaml # zizmor: ignore[self-repository] GitHub documents ./ for a workflow in the same repository
+    with:
+      tag: ${{ needs.tag.outputs.tag }}

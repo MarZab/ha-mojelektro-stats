@@ -4,7 +4,8 @@ Usage: ha_upgrade.py <version> [--min <version>] [copier update arguments, e.g. 
        ha_upgrade.py <version> --trial
 
 <version> is a release, or `stable` / `beta` for the newest one (beta: a beta when one is newer),
-or `minimum` for hacs.json's homeassistant (the oldest release the integration claims to support).
+or `minimum` for the oldest release the integration claims to support (hacs.json's homeassistant;
+without a hacs.json, min_ha_version in .copier-answers.yml).
 
 Checks pytest-homeassistant <version> is published, reads the home-assistant-frontend that
 release's frontend integration requires, and runs `mise run kit:update` with ha_version
@@ -112,10 +113,20 @@ def tested() -> str | None:
 
 
 def hacs_minimum() -> str:
+    """The oldest Home Assistant supported: hacs.json's `homeassistant`, or without a hacs.json
+    (no HACS step, no GitHub CI) the min_ha_version answer in .copier-answers.yml."""
     hacs = Path("hacs.json")
     minimum = json.loads(hacs.read_text()).get("homeassistant") if hacs.is_file() else None
+    if not minimum and Path(".copier-answers.yml").is_file():
+        found = re.search(
+            r"^min_ha_version:\s*['\"]?([^'\"\s]+)", Path(".copier-answers.yml").read_text(), re.M
+        )
+        minimum = found.group(1) if found else None
     if not minimum:
-        raise SystemExit("hacs.json has no homeassistant minimum")
+        raise SystemExit(
+            "no oldest Home Assistant: neither hacs.json (homeassistant) nor "
+            ".copier-answers.yml (min_ha_version) names one"
+        )
     return str(minimum)
 
 
@@ -187,7 +198,17 @@ def main(argv: list[str]) -> int:
         data += ["--data", f"frontend_version={frontend_of(version)}"]
     if minimum:
         data += ["--data", f"min_ha_version={minimum}"]
-    subprocess.run(["mise", "run", "kit:update", "--", "--defaults", *data, *rest], check=True)
+    if "--vcs-ref" not in rest and not any(a.startswith("--vcs-ref=") for a in rest):
+        # a component on kit commits after the newest release (v1.2-3-gabc1234) stays there:
+        # the update would otherwise go to that release, which copier refuses as a downgrade
+        found = re.search(r"^_commit:\s*['\"]?(\S+-\d+-g[0-9a-f]+)['\"]?\s*$", answers, re.M)
+        if found:
+            rest = [*rest, "--vcs-ref", found.group(1)]
+    done = subprocess.run(
+        ["mise", "run", "kit:update", "--", "--defaults", *data, *rest], check=False
+    )
+    if done.returncode:
+        return done.returncode
     if minimum:
         set_hacs_minimum(minimum)
     lock = subprocess.run(["uv", "lock"], check=False)

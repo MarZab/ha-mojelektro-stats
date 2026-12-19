@@ -1,5 +1,5 @@
 # Developer tooling for the Moj Elektro Stats Home Assistant integration (from ha-integration-kit).
-# The integration in custom_components/mojelektro_stats ships through HACS; nothing here is published.
+# Nothing here is published: the integration is custom_components/mojelektro_stats.
 # Runtime requirements go in manifest.json; add them here too, in [dependency-groups] test.
 
 [project]
@@ -10,12 +10,12 @@ requires-python = ">=3.14.2,<3.15"
 dependencies = []
 
 # `mise run setup` installs only dev (small). The test group (Home Assistant, ~750 MB) is installed
-# by the first `mise run test`, `type` or `check`. Playwright is never installed here: dev:panel
-# runs it in a throwaway environment.
+# by the first `mise run test`, `type` or `check`. Playwright is never installed here: the dev
+# tasks run it in a throwaway environment.
 [dependency-groups]
 dev = [
   "ruff>=0.14",
-  "packaging",  # release.py
+  "packaging",  # version comparisons in the kit's tasks
 ]
 test = [
   # Home Assistant's own test package: it pins homeassistant (and pytest) to the version the
@@ -41,7 +41,6 @@ test = [
 [tool.uv]
 package = false
 
-# Release extras (tools/kit/scripts/release_assets.py), when the component has them:
 default-groups = ["dev"]
 
 [tool.pytest.ini_options]
@@ -59,6 +58,8 @@ markers = ["ha: Home Assistant integration tests"]
 timeout = 30
 # Home Assistant's own dependencies' deprecations, filtered as Home Assistant core does
 filterwarnings = [
+  # Home Assistant's own app keys are strings: dozens of these per run, none from this code.
+  "ignore::aiohttp.web_exceptions.NotAppKeyWarning",
   "ignore:Inheritance class HomeAssistantApplication from web.Application is discouraged:DeprecationWarning",
   "ignore:'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16:DeprecationWarning:(backoff._decorator|backoff._async)",
 ]

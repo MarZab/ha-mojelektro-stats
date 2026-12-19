@@ -1,0 +1,12 @@
+#!/usr/bin/env -S uv run --no-project --quiet python
+# MISE description="CI: lint, types and tests (mise run check)"
+# From ha-integration-kit: `mise run kit:update` rewrites this file, and writes it only while
+# kit.toml's [ci] checks lists "check". The task is kit.py's "ci:check"
+# (tools/kit/scripts/kit.py); arguments after `--` go to it.
+from pathlib import Path
+import sys
+
+sys.path[0] = str(Path(__file__).resolve().parents[1] / "scripts")
+import kit  # noqa: E402
+
+sys.exit(kit.main(["ci:check", *sys.argv[1:]]))

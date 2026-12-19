@@ -131,6 +131,7 @@ class KitCoordinator[T](DataUpdateCoordinator[T]):
         self.failures = 0
         self._unsub_retry: CALLBACK_TYPE | None = None
         self._quota_store = QuotaStore(hass, quota_store_key(entry.domain, entry.entry_id))
+        self._quota_loaded = False
         self._quota_stored: dict[str, Any] | None = None
         self._quota_window: datetime | None = None
         self._quota_used = 0
@@ -165,6 +166,8 @@ class KitCoordinator[T](DataUpdateCoordinator[T]):
         raise_on_entry_error: bool = False,
     ) -> None:
         if self.quota is not None:
+            if not self._quota_loaded:  # refreshed without async_config_entry_first_refresh
+                await self._async_load_quota()
             now = dt_util.utcnow()
             start, end = self.quota.window(now)
             if self._quota_window != start:
@@ -241,6 +244,7 @@ class KitCoordinator[T](DataUpdateCoordinator[T]):
         self._unsub_retry = async_call_later(self.hass, wait, self._retry_job)
 
     async def _async_load_quota(self) -> None:
+        self._quota_loaded = True
         self._quota_stored = await self._quota_store.async_load()
         stored = self._quota_stored or {}
         try:

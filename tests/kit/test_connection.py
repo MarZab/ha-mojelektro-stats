@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 import importlib
+import json
 from typing import Any, ClassVar
 from unittest.mock import patch
 
@@ -17,7 +18,7 @@ import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from .plugin import component_domain
+from .plugin import ROOT, component_domain
 
 kit = importlib.import_module(f"custom_components.{component_domain()}._kit.connection")
 
@@ -129,6 +130,9 @@ async def test_adding_shows_what_failed(
 
 
 async def test_adding_an_account_once(hass: HomeAssistant) -> None:
+    manifest = ROOT / "custom_components" / component_domain() / "manifest.json"
+    if json.loads(manifest.read_text(encoding="utf-8")).get("single_config_entry"):
+        pytest.skip("the component takes one entry: Home Assistant offers no second flow")
     result = await _user(hass, {"host": "h", "token": "good"})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert (result["title"], result["result"].unique_id) == ("Account good", "account-1")
@@ -167,21 +171,14 @@ async def test_reconfigure_keeps_a_secret_left_empty(hass: HomeAssistant) -> Non
 async def test_an_entry_without_an_account_id_is_not_checked_for_one(hass: HomeAssistant) -> None:
     entry = _entry(hass, unique_id=None)
     result = await entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"token": "elsewhere"}
+    )  # a token that cannot see the entry is still refused
+    assert (result["type"], result["errors"]) == (FlowResultType.FORM, {"base": "wrong_account"})
+    assert entry.data["token"] == "good"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {"token": "other"})
     assert result["reason"] == "reauth_successful"
     assert entry.data["token"] == "other"
-
-
-async def test_reauth_with_a_token_that_cannot_see_the_entry_shows_wrong_account(
-    hass: HomeAssistant,
-) -> None:
-    entry = _entry(hass, unique_id=None)
-    result = await entry.start_reauth_flow(hass)
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"token": "elsewhere"}
-    )
-    assert (result["type"], result["errors"]) == (FlowResultType.FORM, {"base": "wrong_account"})
-    assert entry.data["token"] == "good"
 
 
 class MoreSteps(Flow):

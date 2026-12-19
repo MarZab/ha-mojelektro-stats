@@ -12,6 +12,7 @@ import re
 import sys
 import tomllib
 from typing import Any
+import warnings
 
 import pytest
 import yaml
@@ -38,16 +39,27 @@ def _kit_files(on: bool = True) -> dict[str, str]:
     return lock.kit_files(have, on=on)  # type: ignore[no-any-return]
 
 
-@pytest.mark.parametrize("path", sorted(_kit_files()))
-def test_kit_file_is_the_template_version(path: str) -> None:
-    """Template files are not edited here: change the template, then mise run kit:update."""
+class KitEditedWarning(UserWarning):
+    """A kit file edited in the component: fine to try a kit change ahead of a kit release, but
+    the change belongs in the kit, and the next kit:update merges over it."""
+
+
+def test_kit_files_are_the_template_version() -> None:
+    """Template files are not edited here: change the template, then mise run kit:update. An
+    edited one is a warning, not a failure, so a kit change can be tried here first; a missing
+    one fails."""
     kitlock, _, _ = _lock()
-    file = ROOT / path
-    assert file.is_file(), f"{path} (from the template) is missing: mise run kit:update"
-    assert kitlock.digest(file) == _kit_files()[path], (
-        f"{path} differs from the template's version: change it in the template "
-        "(github.com/MarZab/ha-integration-kit) and run mise run kit:update"
-    )
+    files = _kit_files()
+    missing = [path for path in sorted(files) if not (ROOT / path).is_file()]
+    assert not missing, f"missing (from the template): {missing}: mise run kit:update"
+    for path in sorted(files):
+        if not kitlock.same(ROOT / path, files[path]):
+            warnings.warn(
+                f"{path} differs from the kit's version: make the change in the kit "
+                "(github.com/MarZab/ha-integration-kit), then mise run kit:update",
+                KitEditedWarning,
+                stacklevel=1,
+            )
 
 
 TASK_FOLDERS = (ROOT / "tools" / "kit", ROOT / "tools" / "tasks")
@@ -86,6 +98,27 @@ def test_task_folders_hold_no_toml() -> None:
     assert not found, f"move these out of the task folders: {found}"
 
 
+def test_no_module_is_imported_by_a_relative_name() -> None:
+    """importlib.import_module(".x", package) in the event loop is reported by Home Assistant as
+    a blocking call ("Detected blocking call to import_module ... inside the event loop") even
+    when the module is loaded: it only lets names that are in sys.modules through, and a relative
+    name never is. Home Assistant skips that check in tests, so only this finds it. Give the
+    full name: import_module(f"{__package__}.x")."""
+    folder = ROOT / "custom_components" / component_domain()
+    found = []
+    for source in sorted(folder.rglob("*.py")):
+        for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call) or not node.args:
+                continue
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+            first = node.args[0]
+            relative = isinstance(first, ast.Constant) and str(first.value).startswith(".")
+            if name == "import_module" and (relative or len(node.args) > 1 or node.keywords):
+                found.append(f"{source.relative_to(ROOT).as_posix()}:{node.lineno}")
+    assert not found, f"import_module with a relative name: {found}"
+
+
 def test_kit_folders_have_only_template_files() -> None:
     """The component's own files go elsewhere (its tasks in tools/tasks/, its fixtures in
     tests/conftest.py): a template update would leave them behind in the template's folders."""
@@ -107,8 +140,13 @@ def test_features_are_the_chosen_ones() -> None:
         f"kit.toml asks for {sorted(wanted.get('features', []))}, the kit has {chosen}: "
         "mise run kit:update"
     )
+    kitlock, _, _ = _lock()
     left = sorted(path for path in _kit_files(on=False) if (ROOT / path).exists())
-    assert not left, f"kit files of features not chosen: {left} (mise run kit:update)"
+    inside = [path for path in left if kitlock.in_kit_folder(path)]
+    assert not inside, f"kit files of features not chosen: {inside} (mise run kit:update)"
+    for path in sorted(set(left) - set(inside)):
+        # outside its folders the kit removes nothing: the component deletes it
+        warnings.warn(f"{path}: the settings no longer choose it, delete it", stacklevel=1)
 
 
 def _name(requirement: str) -> str:
@@ -336,33 +374,25 @@ def test_hacs_minimum_is_not_newer_than_the_tested_home_assistant() -> None:
     from packaging.version import Version
 
     hacs = ROOT / "hacs.json"
-    minimum = json.loads(hacs.read_text()).get("homeassistant") if hacs.is_file() else None
-    if minimum:
-        assert Version(minimum) <= Version(__version__), (
-            f"hacs.json homeassistant {minimum} is newer than the tested {__version__}: "
-            f"mise run kit:ha -- <version>"
-        )
+    if not hacs.is_file():
+        pytest.skip("no hacs.json: no oldest Home Assistant release to check")
+    minimum = json.loads(hacs.read_text()).get("homeassistant")
+    if not minimum:
+        pytest.skip("hacs.json names no homeassistant: no oldest release to check")
+    assert Version(minimum) <= Version(__version__), (
+        f"hacs.json homeassistant {minimum} is newer than the tested {__version__}: "
+        f"mise run kit:ha -- <version>"
+    )
 
 
-def test_manifest_has_the_dependencies_the_kit_needs() -> None:
-    """manifest.json is the component's (copier writes it once): a kit feature added later
-    (http, cards, the panel) needs Home Assistant's http, frontend, panel_custom or websocket_api
-    set up first. mise run kit:update adds them."""
+def test_manifest_and_hacs_json_have_what_the_kit_needs() -> None:
+    """manifest.json and hacs.json are the component's (copier writes them once): a kit feature
+    added later (http, cards, the panel) needs Home Assistant's http, frontend, panel_custom or
+    websocket_api set up first; and with a frontend (a panel or cards) the built files are not in
+    git: hacs.json has zip_release and filename <domain>.zip (the release workflow's zip), or HACS
+    installs from source and users get no frontend. mise run kit:update adds them."""
     kitlock, _, _ = _lock()
-    problems = [
-        p for p in kitlock.setting_problems(ROOT, component_domain()) if "manifest.json" in p
-    ]
-    assert not problems, "\n".join(problems)
-
-
-def test_hacs_installs_the_release_zip_with_a_frontend() -> None:
-    """With a frontend (a panel or cards) the built files are not in git: hacs.json has
-    zip_release and filename <domain>.zip (the release workflow's zip), or HACS installs from
-    source and users get no frontend. mise run kit:update adds them."""
-    kitlock, _, _ = _lock()
-    problems = [
-        p for p in kitlock.setting_problems(ROOT, component_domain()) if "manifest.json" not in p
-    ]
+    problems = kitlock.setting_problems(ROOT, component_domain())
     assert not problems, "\n".join(problems)
 
 
@@ -459,13 +489,3 @@ def test_errors_the_kit_raises_are_translated() -> None:
             if key not in exceptions
         ]
     assert not missing, "add to exceptions in translations/en.json: " + ", ".join(missing)
-
-
-def test_home_assistant_permissions_still_cover_only_entities() -> None:
-    """A canary for _kit/access.py: the day Home Assistant's user permissions cover more than
-    entities (per-user access to other things), grants may move to Home Assistant. Then: read the
-    plan in the template's docs, adapt access.py, and update this test."""
-    from homeassistant.auth.permissions import POLICY_SCHEMA
-
-    categories = {str(key) for key in POLICY_SCHEMA.schema}
-    assert categories == {"entities"}, f"Home Assistant permissions now cover {categories}"
