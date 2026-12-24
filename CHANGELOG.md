@@ -1,8 +1,8 @@
 # Changelog
 
-All notable changes to the Moj Elektro Stats integration. Versions follow [SemVer](https://semver.org); pre-releases (`X.Y.ZbN`, `X.Y.ZrcN`) go to the HACS beta channel.
+All notable changes to the Moj Elektro Stats integration. Since 2026.12.3 a version names the Home Assistant release it was built and tested with; `2026.12.3.1` is the next release before the move to a newer Home Assistant. Pre-releases (such as `2026.12.3b1`) go to the HACS beta channel.
 
-## Unreleased
+## 2026.12.3
 
 ### Added
 
@@ -18,6 +18,7 @@ All notable changes to the Moj Elektro Stats integration. Versions follow [SemVe
 
 ### Changed
 
+- **Versions follow Home Assistant.** This release comes after 1.3.0; nothing needs doing.
 - **Home Assistant 2026.12.3.** The tests and the dev Home Assistant move to 2026.12.3 ([ha-integration-kit](https://marzab.github.io/ha-integration-kit/) v2026.12.3.1); the integration still supports 2026.12.0 and up.
 
 ### Recommended after upgrading
