@@ -22,14 +22,25 @@ from mojelektro_api import (
     MojElektroClient,
     Server,
     # Response payloads (TypedDicts; runtime-equivalent to dict)
-    MeterReadings, IntervalBlock, IntervalReading,
-    MerilnoMesto, MerilnaTocka, MerilnaTockaRef,
+    MeterReadings,
+    IntervalBlock,
+    IntervalReading,
+    MerilnoMesto,
+    MerilnaTocka,
+    MerilnaTockaRef,
     # Reading-type catalog — hardcoded, shipped with the lib
-    KNOWN_READING_TYPES, ReadingTypeCode, ReadingTypeInfo,
-    BY_NAME, BY_OZNAKA, BY_RAW_CODE,
+    KNOWN_READING_TYPES,
+    ReadingTypeCode,
+    ReadingTypeInfo,
+    BY_NAME,
+    BY_OZNAKA,
+    BY_RAW_CODE,
     # Errors
-    MojElektroError, AuthError, NotFoundError,
-    InvalidRequestError, TransportError,
+    MojElektroError,
+    AuthError,
+    NotFoundError,
+    InvalidRequestError,
+    TransportError,
 )
 ```
 
