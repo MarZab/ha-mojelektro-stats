@@ -48,6 +48,8 @@ Error translation:
 - `NotFoundError` on a single usage point → log WARNING, skip that point this cycle, do **not** raise.
 - Sink failure → log, do not advance the affected point's `last_synced_end`, raise `UpdateFailed`.
 
+A rejected InfluxDB token raises the `influxdb_auth` repair, not reauth: the token is an option of the entry, and reauth asks for the Moj Elektro token.
+
 `async_backfill_from` stops at the first chunk that fails and raises the `backfill_stopped` repair with the first day still missing, over all usage points and earlier stopped backfills (also when Home Assistant stops it: it is a background task, cancelled before the final write); a completed backfill from that day or earlier clears it. A sync and a backfill of one entry never run at the same time (`_write_lock`): both read stored sums and write new ones.
 
 ## Dispatcher
