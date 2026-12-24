@@ -4,6 +4,10 @@ All notable changes to the Moj Elektro Stats integration. Versions follow [SemVe
 
 ## Unreleased
 
+### Added
+
+- **Raw readings, kept on your Home Assistant.** Each measurement in **Configure → Edit measurement routing** can now also go to *Raw readings*: every value as Moj Elektro sent it, with its quality flags, in the SQLite database `mojelektro_stats/readings.db` in the configuration folder. Corrected readings replace the stored ones and nothing is ever removed, also when the integration is deleted. Home Assistant's backups include the file. To store past readings too, switch it on and save, then run a backfill.
+
 ### Fixed
 
 - **Days that Moj Elektro published late were never imported.** The daily sync moved on even when the previous day was not there yet, so that day stayed empty until a manual backfill. Every sync now reads the last 7 days again, which also picks up readings Moj Elektro corrects afterwards.

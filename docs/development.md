@@ -50,7 +50,7 @@ custom_components/mojelektro_stats/
 ├── config_flow.py         # ConfigFlow + OptionsFlow
 ├── coordinator.py         # polling + backfill
 ├── dispatcher.py          # per-reading-type routing to sinks
-├── sinks/                 # Statistics + InfluxDB writers
+├── sinks/                 # Statistics, InfluxDB and raw readings writers
 └── lib/mojelektro_api/        # vendored typed API client (no HA imports)
 ```
 

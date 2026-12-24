@@ -49,6 +49,7 @@ from custom_components.mojelektro_stats.const import (
     SYNC_CUTOFF_HOURS,
 )
 from custom_components.mojelektro_stats.dispatcher import Dispatcher
+from custom_components.mojelektro_stats.sinks import RawSink
 from custom_components.mojelektro_stats.sync_store import SyncStore, stored_from
 from mojelektro_api import (
     BY_NAME,
@@ -85,8 +86,9 @@ def backfill_issue_id(entry_id: str) -> str:
 
 
 class MojElektroDataUpdateCoordinator(KitCoordinator[None]):
-    # Set by async_setup_entry: owns the HTTP clients, closed on unload.
+    # Set by async_setup_entry: owns the HTTP clients and the raw database, closed on unload.
     runtime_stack: AsyncExitStack
+    raw: RawSink
 
     def __init__(
         self,

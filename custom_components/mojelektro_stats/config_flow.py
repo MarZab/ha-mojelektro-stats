@@ -121,8 +121,8 @@ if TYPE_CHECKING:
 
 # HA registers selector classes through a decorator that erases them to
 # Selector[Unknown]; cast the constants so pyright can follow them.
-# Multi-select per reading type: 0, 1, or both of "Statistics" / "InfluxDB".
-# LIST mode renders the two options as checkbox-toggles below the row's label.
+# Multi-select per reading type: any of "Statistics" / "InfluxDB" / "Raw readings".
+# LIST mode renders the options as checkbox-toggles below the row's label.
 _SINK_SELECTOR = cast(
     Selector[Any],
     SelectSelector(
@@ -638,8 +638,8 @@ class MojElektroOptionsFlow(_FlowStepsMixin, OptionsFlowMenu):
         """Re-fetch every routed measurement from a chosen date up to now.
 
         Starts at once in the background (it changes no option) and goes back to the menu.
-        Idempotent: Statistics upsert on `(statistic_id, hour)` and InfluxDB upserts on
-        `(measurement, tag-set, timestamp)`.
+        Idempotent: Statistics upsert on `(statistic_id, hour)`, InfluxDB on
+        `(measurement, tag-set, timestamp)` and the raw readings on `(meter, type, time)`.
         """
         if user_input is not None:
             start = _parse_date(user_input[CONF_BACKFILL_FROM])

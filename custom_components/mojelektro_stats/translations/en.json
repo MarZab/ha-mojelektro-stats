@@ -18,7 +18,7 @@
       },
       "configure_measurements": {
         "title": "Configure measurements",
-        "description": "For {naziv} ({identifikator}) — pick any combination of Statistics and InfluxDB per reading type. Leaving a row empty skips it.",
+        "description": "For {naziv} ({identifikator}) — pick any combination of Statistics, InfluxDB and Raw readings per reading type. Leaving a row empty skips it.",
         "data": {
           "A_PLUS_15MIN": "Active energy received, A+ (15 min, kWh)",
           "A_MINUS_15MIN": "Active energy delivered, A- (15 min, kWh)",
@@ -140,7 +140,7 @@
       },
       "configure_measurements": {
         "title": "Configure measurements",
-        "description": "For {naziv} ({identifikator}) — pick any combination of Statistics and InfluxDB per reading type.",
+        "description": "For {naziv} ({identifikator}) — pick any combination of Statistics, InfluxDB and Raw readings per reading type.",
         "data": {
           "A_PLUS_15MIN": "Active energy received, A+ (15 min, kWh)",
           "A_MINUS_15MIN": "Active energy delivered, A- (15 min, kWh)",
@@ -232,13 +232,17 @@
     "sink": {
       "options": {
         "statistics": "Statistics",
-        "influxdb": "InfluxDB"
+        "influxdb": "InfluxDB",
+        "raw": "Raw readings (local database)"
       }
     }
   },
   "exceptions": {
     "store_too_new": {
       "message": "{name} was saved by a newer release of the integration (version {version}): install that release again, or restore a backup."
+    },
+    "database_closed": {
+      "message": "{name} is closed: the integration was unloaded or is reloading."
     }
   },
   "issues": {

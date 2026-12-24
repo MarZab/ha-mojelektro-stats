@@ -117,6 +117,39 @@ More: https://marzab.github.io/ha-integration-kit/features/
 
 More: https://marzab.github.io/ha-integration-kit/ownership/
 
+## A database
+
+- `_kit/database.py` (`DatabaseAccess`: executor, one write at a time), `sqlite.py`
+  (`open_database`: versions, upgrades), `rows.py` (tables as Python), `backup.py` (writes wait during a backup).
+- The file is `hass.config.path(DOMAIN, "<name>.db")`, also listed in `kept` of `remove.py`.
+- A new component has `database.py` (one example table, the store, `database_path`), `backup.py`,
+  the open and close in `__init__.py`, `kept` on removal and the file's facts in diagnostics.
+- A feature added later brings none of that: write `backup.py` yourself (no test asks for it):
+  `async_pre_backup, async_post_backup = hold_writes_during_backup(DOMAIN, lambda e:
+  e.runtime_data.access)`.
+- Every database call goes through `DatabaseAccess.run` (reads) or `.write`, never in the event
+  loop.
+- The connection is autocommit: a write of several statements runs `BEGIN`/`COMMIT` in one call.
+  `writing()` holds the write lock across several `run` calls; it opens no transaction.
+- Bump the schema version for every change older code would misread (a changed or added column);
+  a new table or index needs none, as the schema runs on every open.
+- A test opens the previous format, and `upgrade_differences(tmp_path, SCHEMA_VERSION, *tables)`
+  stays `[]`.
+- A `time` column takes timezone-aware datetimes only (a naive one raises `TypeError`), also in
+  `Q` values; a `day` column loads as a `date`.
+- Values go into `Q(...)`, `eq(...)` and `one_of(...)` as parameters, never into the SQL text.
+- `SchemaTooNew` (a database from a newer release) is a plain `sqlite3.DatabaseError`: catch it and
+  raise a translated error.
+- After `close`, calls raise `DatabaseClosed`, which needs `exceptions.database_closed` in
+  `translations/en.json` (a kit test asks for it).
+- Upgrade copies (`<name>.schema<old>.<time>.db`) stay until someone deletes them: they are the way
+  back from an upgrade.
+- A backup waits at most 30 s (`HOLD_WAIT`) for a running write, then copies without the hold.
+- Keep the rollback journal, not WAL: the backup relies on the whole database being in one file.
+- Files the integration writes itself: a temp file in the same folder, then `os.replace`.
+
+More: https://marzab.github.io/ha-integration-kit/backend/database/
+
 ## Connection
 
 - `_kit/connection.py` (`connection` feature): `ConnectionFlow` is the config flow; a subclass sets

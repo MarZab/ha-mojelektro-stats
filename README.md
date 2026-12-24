@@ -7,6 +7,7 @@ Home Assistant integration for [Moj Elektro](https://mojelektro.si) electricity 
 - Pulls meter readings from the Moj Elektro API on a schedule
 - Imports historical data into Home Assistant **Statistics** (Energy dashboard, long-term charts)
 - Optionally writes raw 15-minute readings to **InfluxDB v2** for selected data points
+- Optionally keeps the raw readings, with their quality flags, in a local **SQLite** database (`mojelektro_stats/readings.db` in the configuration folder)
 - Backfilling data up to 2 years ago
 - Support for multiple meters and accounts
 

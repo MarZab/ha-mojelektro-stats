@@ -22,7 +22,7 @@ The config flow is the kit's `ConnectionFlow` (`_kit/connection.py`): `async_con
 Steps:
 1. `user` — API token + server. Validate the token with a cheap request (e.g. `get_merilno_mesto` on the user-supplied identifier from step 2, or a probe of any known endpoint). The lib no longer exposes `/reading-type` at runtime; use it as a cheap GET if you must validate before asking for a meter.
 2. `add_usage_point` — short identifikator or 18-digit GSRN. Validate via `get_merilno_mesto`.
-3. `configure_measurements` — per reading type (from the hardcoded `KNOWN_READING_TYPES` catalog): a list of target sinks, any combination of `statistics` and `influxdb`. Empty list means the reading type is not written anywhere.
+3. `configure_measurements` — per reading type (from the hardcoded `KNOWN_READING_TYPES` catalog): a list of target sinks, any combination of `statistics`, `influxdb` and `raw`. Empty list means the reading type is not written anywhere.
 4. `influxdb_config` (run only if a measurement targets InfluxDB and credentials aren't captured yet) — URL, org, bucket, token. Submitted credentials are validated with a Flux query against the bucket; failures surface as form errors (`invalid_influx_auth`, `cannot_connect_influx`). On success the finish dialog reports how many existing `mojelektro` points were found in the bucket.
 
 The entry (version 3, `settings.py`) keeps the account and the meter in `entry.data` (token, server, `usage_points` with identifikator and naziv) and how it syncs in `entry.options` (`routing`, `sync_enabled`, `sync_time`, `influxdb`); `settings.usage_points(entry)` gives the coordinator the points with their routing. `async_migrate_entry` moves version 2's settings out of the data.
@@ -65,6 +65,7 @@ Each sink is a class implementing a common `async def write(...)` interface, own
   - **STANJE anchor row:** if the statistic has no earlier row in the recorder, the sink writes one extra row one local day before the first reading, with the same value. Without it, HA's `change` for day one would be the whole lifetime register total.
   - **Data imported before 1.0.1** sits one day late. Running a backfill from the options flow re-imports the range with `replace_window`, which replaces the old rows, deletes the ones the response leaves out and fixes them.
 - `InfluxDBSink` — one async httpx client per config entry, batched line-protocol POST to `/api/v2/write?org=...&bucket=...&precision=s`. Token from OptionsFlow.
+- `RawSink` — every reading at the API's own timestamp, with its `readingQualities` as JSON, in `/config/mojelektro_stats/readings.db` (the kit's `database` feature). One file for all entries, one row per meter, reading type and time. The first write opens it, so there is no file until a measurement uses it. A reading read again replaces its row; nothing is ever deleted: a backfill's `replace_window` is ignored and removing the integration keeps the file. `backup.py` holds writes during a backup.
 
 Sinks raise on hard failures. The dispatcher catches per-point and signals back to the coordinator.
 

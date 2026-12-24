@@ -40,6 +40,7 @@ from custom_components.mojelektro_stats.const import (
     PLATFORMS,
     SERVER_TEST,
     SINK_INFLUXDB,
+    SINK_RAW,
     SINK_STATISTICS,
 )
 from custom_components.mojelektro_stats.coordinator import (
@@ -49,7 +50,13 @@ from custom_components.mojelektro_stats.coordinator import (
 )
 from custom_components.mojelektro_stats.dispatcher import Dispatcher
 from custom_components.mojelektro_stats.settings import CannotSplit, split, usage_points
-from custom_components.mojelektro_stats.sinks import InfluxDBSink, Sink, StatisticsSink
+from custom_components.mojelektro_stats.sinks import (
+    InfluxDBSink,
+    RawSink,
+    Sink,
+    StatisticsSink,
+    database_path,
+)
 from custom_components.mojelektro_stats.sync_store import (
     SyncStore,
     positions_from,
@@ -148,7 +155,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: MojElektroConfigEntry) -
     )
     await stack.enter_async_context(client)
 
-    sinks: dict[str, Sink] = {SINK_STATISTICS: StatisticsSink(hass)}
+    raw = RawSink(hass)
+    stack.push_async_callback(raw.async_close)
+    sinks: dict[str, Sink] = {SINK_STATISTICS: StatisticsSink(hass), SINK_RAW: raw}
 
     influx_cfg: dict[str, Any] | None = entry.options.get(CONF_INFLUXDB)
     if influx_cfg:
@@ -175,6 +184,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MojElektroConfigEntry) -
         stored=stored,
     )
     coordinator.runtime_stack = stack
+    coordinator.raw = raw
 
     entry.runtime_data = coordinator
 
@@ -240,7 +250,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: MojElektroConfigEntry) 
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """The integration was deleted: its sync positions go with it (the statistics and InfluxDB
-    data stay), and so does the repair of a stopped backfill."""
+    """The integration was deleted: its sync positions go with it (the statistics, the
+    InfluxDB data and the raw readings stay), and so does the repair of a stopped backfill."""
     ir.async_delete_issue(hass, DOMAIN, backfill_issue_id(entry.entry_id))
-    await async_remove_data(hass, entry, entry_stores=[sync_store_key(entry.entry_id)])
+    await async_remove_data(
+        hass,
+        entry,
+        entry_stores=[sync_store_key(entry.entry_id)],
+        kept=[database_path(hass)],
+    )

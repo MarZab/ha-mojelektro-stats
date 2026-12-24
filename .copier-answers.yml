@@ -21,6 +21,7 @@ description: Electricity readings from Moj Elektro (Slovenia) into Home Assistan
 dev_port: 8127
 domain: mojelektro_stats
 features:
+- database
 - connection
 - dev
 ha_version: 2026.12.0

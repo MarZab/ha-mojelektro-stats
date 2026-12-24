@@ -16,6 +16,7 @@ class Server(StrEnum):
 class IntervalReading(TypedDict, total=False):
     timestamp: str
     value: str
+    readingQualities: list[dict[str, Any]]
 
 
 class IntervalBlock(TypedDict, total=False):

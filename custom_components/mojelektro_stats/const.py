@@ -3,9 +3,9 @@ from __future__ import annotations
 from typing import Final
 
 DOMAIN: Final = "mojelektro_stats"
-# No HA entity platforms — data flows directly to long-term statistics and/or
-# InfluxDB. Sensor entities were dropped: their state-change history can't be
-# backdated, which made them misleading for delayed meter data.
+# No HA entity platforms — data flows directly to long-term statistics, InfluxDB
+# and/or the raw readings' database. Sensor entities were dropped: their state-change
+# history can't be backdated, which made them misleading for delayed meter data.
 PLATFORMS: Final[list[str]] = []
 
 CONF_TOKEN: Final = "api_token"
@@ -48,7 +48,8 @@ SERVER_TEST: Final = "test"
 # chooses any combination of:
 SINK_STATISTICS: Final = "statistics"
 SINK_INFLUXDB: Final = "influxdb"
-SINK_OPTIONS: Final = (SINK_STATISTICS, SINK_INFLUXDB)
+SINK_RAW: Final = "raw"
+SINK_OPTIONS: Final = (SINK_STATISTICS, SINK_INFLUXDB, SINK_RAW)
 
 DEFAULT_BACKFILL_DAYS: Final = 7
 # Daily sync runs by default at this local time ("HH:MM:SS"); configurable

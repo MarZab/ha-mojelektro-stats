@@ -6,7 +6,7 @@
 # entities, http, cards, imaging, video, connection, dev. Add one, then `mise run kit:update`
 # writes its kit files. Features are not removed: the update notes the ones the component's
 # code does not use yet.
-features = ["connection", "dev"]
+features = ["connection", "database", "dev"]
 
 # The repository's URL: manifest.json's documentation link (and issue tracker on GitHub).
 repository = "https://github.com/MarZab/ha-mojelektro-stats"
