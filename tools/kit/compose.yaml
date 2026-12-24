@@ -3,9 +3,11 @@
 # Start it with `mise run dev:up` (sets HA_VERSION to the Home Assistant the tests run on).
 #
 # http://localhost:8123 (DEV_PORT) - `mise run dev:token` onboards it as dev/dev.
-# The integration is mounted read-only; `mise run install` (or dev:restart) picks up edits.
+# The integration is mounted read-only; `mise run dev:install` (or dev:restart) picks up edits.
 
-name: ${DOMAIN:?run through mise}-dev
+# Two checkouts of one component (a second worktree) share this name, and with it the
+# container: give one of them a DEV_PROJECT of its own in mise.toml, next to its DEV_PORT.
+name: ${DEV_PROJECT:-${DOMAIN:?run through mise}-dev}
 
 services:
   homeassistant:

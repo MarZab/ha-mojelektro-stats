@@ -12,9 +12,9 @@ from types import MappingProxyType
 from typing import Any
 
 from homeassistant.components.diagnostics import REDACTED
-from homeassistant.config_entries import SOURCE_USER
+from homeassistant.config_entries import SOURCE_USER, ConfigSubentryData
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType, section
+from homeassistant.data_entry_flow import FlowResultType, UnknownHandler, section
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.json import ExtendedJSONEncoder
 from homeassistant.helpers.selector import (
@@ -115,23 +115,56 @@ async def test_entry_diagnostics_has_the_devices_and_entities(hass: HomeAssistan
     assert [e["entity"]["entity_id"] for e in one["entities"]] == [on_device.entity_id]
 
 
+def test_a_secret_in_a_subentry_is_redacted_by_value() -> None:
+    """A subentry's secret (its data, under a SECRETS key) is replaced wherever it turns up."""
+    entry = MockConfigEntry(
+        domain="x",
+        subentries_data=[
+            ConfigSubentryData(
+                data={"api_key": "sub-key-9876"},
+                subentry_type="feed",
+                title="Feed",
+                unique_id=None,
+            )
+        ],
+    )
+    result = kit.redact(entry, {"note": "fetched with sub-key-9876"})
+    assert result == {"note": f"fetched with {REDACTED}"}
+
+
+async def test_device_diagnostics_redacts_the_keys_it_is_given(hass: HomeAssistant) -> None:
+    """to_redact applies to a device's download too: its keys and their values in the entry."""
+    entry = MockConfigEntry(domain="x", data={"station": "kitchen-42"})
+    entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("x", "kitchen-42")}, name="Shelf"
+    )
+    data = {"station": "kitchen-42", "jars": 3}
+    plain = kit.device_diagnostics(hass, entry, device, data=data)
+    assert plain["data"] == data
+    one = kit.device_diagnostics(hass, entry, device, to_redact={"station"}, data=data)
+    assert one["data"] == {"station": REDACTED, "jars": 3}
+    assert one["device"]["identifiers"] == [["x", REDACTED]]
+
+
 async def _form_fields(start: Any, manager: Any) -> set[str]:
     """The secret fields of the form a flow shows first, or of each step of the menu it shows
-    first (none when it aborts or fails)."""
+    first (none when it aborts, or when the component has no such flow: UnknownHandler). Any
+    other error is a flow that fails, and fails the test."""
     try:
         result = await start()
-        if result.get("type") == FlowResultType.MENU:
-            found: set[str] = set()
-            for option in result["menu_options"]:
-                if option != "save":
-                    step = await manager.async_configure(
-                        (await start())["flow_id"], {"next_step_id": option}
-                    )
-                    if step.get("type") == FlowResultType.FORM:
-                        found |= kit.secret_fields(step.get("data_schema"))
-            return found
-    except Exception:  # a flow that needs more than a test gives none
+    except UnknownHandler:  # no such flow (an integration without options)
         return set()
+    if result.get("type") == FlowResultType.MENU:
+        found: set[str] = set()
+        for option in result["menu_options"]:
+            if option != "save":
+                step = await manager.async_configure(
+                    (await start())["flow_id"], {"next_step_id": option}
+                )
+                if step.get("type") == FlowResultType.FORM:
+                    found |= kit.secret_fields(step.get("data_schema"))
+        return found
     if result.get("type") != FlowResultType.FORM:
         return set()
     return kit.secret_fields(result.get("data_schema"))

@@ -170,8 +170,9 @@ async def test_replace_window_deletes_before_write() -> None:
     assert delete_route.call_count == 1
     assert write_route.call_count == 1
     delete_body = delete_route.calls[0].request.content.decode()
-    assert '"start":"2026-06-01T00:00:00Z"' in delete_body
-    assert '"stop":"2026-06-02T00:00:00Z"' in delete_body
+    # The Slovenian day; its first midnight is the stamp of the day before's last slot.
+    assert '"start":"2026-05-31T22:00:01Z"' in delete_body
+    assert '"stop":"2026-06-01T22:00:00Z"' in delete_body
     assert "4-1234567" in delete_body
     assert "A_PLUS_15MIN" in delete_body
     assert delete_route.calls[0].request.url.params["org"] == "home"

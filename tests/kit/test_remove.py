@@ -102,7 +102,6 @@ async def test_an_entry_takes_its_own_the_last_one_everything_but_the_records(
         ({"entry_stores": [f"{DOMAIN}./../core.config"]}, "not a store of"),
         ({"entry_stores": [f"{DOMAIN}.a\\b"]}, "not a store of"),
         ({"stores": [f"{DOMAIN}..x"]}, "not a store of"),
-        ({"entry_folders": ["/config/x"]}, "not a folder inside"),
         ({"entry_folders": [".."]}, "not a folder inside"),
     ],
 )
@@ -116,6 +115,23 @@ async def test_nothing_outside_its_own_places_is_removed(
         arguments = {"entry_folders": [cache / f for f in arguments["entry_folders"]]}
     with pytest.raises(ValueError, match=message):
         await kit.async_remove_data(hass, entry, **arguments)
+
+
+async def test_the_cache_folder_itself_is_no_entry_folder(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
+    """An entry's folder is inside .cache/<domain>/, never that folder itself (the domain's, which
+    goes only with its last entry): refused, and nothing is removed."""
+    kit, domain = _remove_module(), DOMAIN
+    hass.config.config_dir = str(tmp_path)
+    MockConfigEntry(domain=domain).add_to_hass(hass)  # another entry: not the last one
+    entry = MockConfigEntry(domain=domain)
+    cache = kit.cache_folder(hass, domain)
+    (cache / "frontend").mkdir(parents=True)
+    for folder in (cache, cache / "frontend" / ".."):
+        with pytest.raises(ValueError, match="not a folder inside"):
+            await kit.async_remove_data(hass, entry, entry_folders=[folder])
+    assert (cache / "frontend").is_dir()
 
 
 async def test_kept_paths_inside_the_cache_stay(hass: HomeAssistant, tmp_path: Path) -> None:
@@ -167,6 +183,29 @@ async def test_a_store_given_as_itself_drops_its_pending_save(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert await Store[dict[str, Any]](hass, 1, store.key).async_load() is None
+
+
+async def test_a_removed_store_takes_its_upgrade_copies(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
+    """A VersionedStore copies its file before an upgrade (<key>.v<major>.<minor>.<time>): the
+    copies of a removed store go with it; another store's, and files only named alike, stay."""
+    kit, domain = _remove_module(), DOMAIN
+    hass.config.config_dir = str(tmp_path)
+    entry = MockConfigEntry(domain=domain)
+    key = f"{domain}.{entry.entry_id}"
+    await _store(hass, key)
+    storage = tmp_path / ".storage"
+    storage.mkdir(exist_ok=True)  # the tests' stores are kept in memory, the copies are files
+    for name in (
+        f"{key}.v1.1.20261219T085122",
+        f"{key}.v1.1.notes",
+        f"{domain}.other.v1.1.20261219T085122",
+    ):
+        (storage / name).write_text("{}")
+    await kit.async_remove_data(hass, entry, entry_stores=[key])
+    left = {p.name for p in storage.iterdir() if p.name.startswith(domain)}
+    assert left == {f"{domain}.other.v1.1.20261219T085122", f"{key}.v1.1.notes"}
 
 
 @pytest.fixture(autouse=True)

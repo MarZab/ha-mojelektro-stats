@@ -29,7 +29,7 @@ from devha import WAIT, DevHA, HAError
 
 ANSWERS = Path("tools/dev-flow.json")
 # Home Assistant writes config entries to disk a second after a change; a restart right after
-# (the next `mise run install`) loses what it had not written yet.
+# (the next `mise run dev:install`) loses what it had not written yet.
 SAVED = 2.0
 
 

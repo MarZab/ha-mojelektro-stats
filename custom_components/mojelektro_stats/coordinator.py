@@ -3,8 +3,9 @@
 Polls once per day at 06:00 local time (the trigger is registered in
 `async_setup_entry`). Per-usage-point window `[last_synced_end, cutoff)` where
 `cutoff = now - 4h` (the API publishes prior-day data; recent intervals may
-still be unstable). Half-open at the upper end; first sync starts
-`backfill_days` before the cutoff.
+still be unstable), and at least the last `REREAD_DAYS`: a day Moj Elektro had not
+published yet, or corrected since, is picked up by a later sync. Half-open at the
+upper end; first sync starts `backfill_days` before the cutoff.
 
 Per-point error isolation: a fetch failure on one usage point does not stop
 the others, but the coordinator surfaces an `UpdateFailed` at the end if any
@@ -44,17 +45,18 @@ from custom_components.mojelektro_stats.const import (
     DEFAULT_BACKFILL_DAYS,
     DOMAIN,
     MAX_FETCH_WINDOW_DAYS,
+    REREAD_DAYS,
     SYNC_CUTOFF_HOURS,
 )
 from custom_components.mojelektro_stats.dispatcher import Dispatcher
+from custom_components.mojelektro_stats.sinks import RawSink
 from custom_components.mojelektro_stats.sync_store import SyncStore, stored_from
 from mojelektro_api import (
     BY_NAME,
     AuthError,
-    InvalidRequestError,
     MojElektroClient,
+    MojElektroError,
     NotFoundError,
-    TransportError,
 )
 
 _LOGGER: Final = logging.getLogger(__name__)
@@ -74,9 +76,19 @@ def influxdb_issue_id(entry_id: str) -> str:
     return f"{INFLUXDB_AUTH_ISSUE}_{entry_id}"
 
 
+BACKFILL_STOPPED_ISSUE: Final = "backfill_stopped"
+"""The repair raised when a manual backfill stops early: it names the day to continue from."""
+
+
+def backfill_issue_id(entry_id: str) -> str:
+    """The stopped backfill's per-entry issue id."""
+    return f"{BACKFILL_STOPPED_ISSUE}_{entry_id}"
+
+
 class MojElektroDataUpdateCoordinator(KitCoordinator[None]):
-    # Set by async_setup_entry: owns the HTTP clients, closed on unload.
+    # Set by async_setup_entry: owns the HTTP clients and the raw database, closed on unload.
     runtime_stack: AsyncExitStack
+    raw: RawSink
 
     def __init__(
         self,
@@ -108,6 +120,8 @@ class MojElektroDataUpdateCoordinator(KitCoordinator[None]):
         self.backfill_days = backfill_days
         self._store = store
         self._stored = stored
+        # A sync and a manual backfill both read stored sums and write new ones: one at a time.
+        self._write_lock = asyncio.Lock()
 
     def _advance(self, gsrn: str, end: date) -> None:
         """A point is synced up to `end`: saved shortly after (and at shutdown at the latest)."""
@@ -119,6 +133,10 @@ class MojElektroDataUpdateCoordinator(KitCoordinator[None]):
             )
 
     async def _async_update_data(self) -> None:
+        async with self._write_lock:
+            await self._sync()
+
+    async def _sync(self) -> None:
         now = dt_util.utcnow()
         cutoff_dt = now - timedelta(hours=SYNC_CUTOFF_HOURS)
         end_date = cutoff_dt.date()
@@ -127,10 +145,13 @@ class MojElektroDataUpdateCoordinator(KitCoordinator[None]):
         async def fetch_one(up: Mapping[str, Any]) -> None:
             gsrn = up[CONF_IDENTIFIKATOR]
             routing = up.get(CONF_ROUTING, {})
-            start_date = (
-                self.last_synced_end.get(gsrn)
-                or (cutoff_dt - timedelta(days=self.backfill_days)).date()
-            )
+            synced_end = self.last_synced_end.get(gsrn)
+            if synced_end is None:
+                start_date = end_date - timedelta(days=self.backfill_days)
+            elif synced_end < end_date:
+                start_date = min(synced_end, end_date - timedelta(days=REREAD_DAYS))
+            else:
+                return  # synced today already (a restart or reload)
             if start_date >= end_date:
                 return
             options = _routing_to_options(routing)
@@ -151,7 +172,7 @@ class MojElektroDataUpdateCoordinator(KitCoordinator[None]):
                 except NotFoundError:
                     _LOGGER.warning("Usage point %s not found; skipping this cycle", gsrn)
                     return
-                except (TransportError, InvalidRequestError) as exc:
+                except MojElektroError as exc:  # no connection, 400, 429, 5xx
                     _LOGGER.warning(
                         "Error fetching %s for %s..%s: %s",
                         gsrn,
@@ -220,22 +241,32 @@ class MojElektroDataUpdateCoordinator(KitCoordinator[None]):
         Deliberately does NOT touch `last_synced_end` — this is an out-of-band
         operation that should not perturb the regular daily-sync cursor.
 
-        Returns the number of API requests issued (one per (point, chunk))
-        so the OptionsFlow can show a confirmation.
+        The first chunk that fails stops it: what is stored after that stays, and a
+        repair tells the user the day to continue from.
+
+        Returns the number of API requests issued (one per (point, chunk)).
         """
-        now = dt_util.utcnow()
-        cutoff_dt = now - timedelta(hours=SYNC_CUTOFF_HOURS)
-        end_date = cutoff_dt.date()
-        if start >= end_date:
-            return 0
+        try:
+            await self._write_lock.acquire()
+        except asyncio.CancelledError:  # Home Assistant stops while this waits its turn
+            self._backfill_stopped(start, start)
+            raise
+        try:
+            return await self._backfill(start)
+        finally:
+            self._write_lock.release()
+
+    async def _backfill(self, start: date) -> int:
+        end_date = (dt_util.utcnow() - timedelta(hours=SYNC_CUTOFF_HOURS)).date()
         requests = 0
-        for up in self.usage_points:
-            gsrn = up[CONF_IDENTIFIKATOR]
-            routing = up.get(CONF_ROUTING, {})
-            options = _routing_to_options(routing)
-            if not options:
-                continue
+        points = [
+            (up[CONF_IDENTIFIKATOR], routing, options)
+            for up in self.usage_points
+            if (options := _routing_to_options(routing := up.get(CONF_ROUTING, {})))
+        ]
+        for index, (gsrn, routing, options) in enumerate(points, start=1):
             for chunk_start, chunk_end in _chunk_window(start, end_date, MAX_FETCH_WINDOW_DAYS):
+                requests += 1
                 try:
                     async with asyncio.timeout(_PER_POINT_TIMEOUT_S):
                         readings = await self.client.get_meter_readings(
@@ -247,21 +278,67 @@ class MojElektroDataUpdateCoordinator(KitCoordinator[None]):
                         dict(routing),
                         replace_window=(chunk_start, chunk_end),
                     )
-                except (
-                    AuthError,
-                    NotFoundError,
-                    TransportError,
-                    InvalidRequestError,
-                ) as exc:
-                    _LOGGER.warning(
-                        "Backfill chunk %s..%s failed for %s: %s",
-                        chunk_start,
-                        chunk_end,
-                        gsrn,
-                        exc,
-                    )
-                requests += 1
+                except (Exception, asyncio.CancelledError) as exc:
+                    self._log_backfill_stopped(gsrn, chunk_start, exc)
+                    # The points after this one have nothing yet: they need it from the start.
+                    self._backfill_stopped(start, chunk_start if index == len(points) else start)
+                    if isinstance(exc, asyncio.CancelledError):  # Home Assistant stops
+                        raise
+                    return requests
+        self._backfill_completed(start)
         return requests
+
+    def _log_backfill_stopped(self, gsrn: str, day: date, error: BaseException) -> None:
+        """Log why, and ask for a new token when that is the reason."""
+        if isinstance(error, asyncio.CancelledError):
+            _LOGGER.warning("The backfill of %s was interrupted at %s", gsrn, day)
+            return
+        expected = isinstance(error, (MojElektroError, ConfigEntryAuthFailed, TimeoutError))
+        _LOGGER.error(
+            "The backfill of %s stopped at %s: %s",
+            gsrn,
+            day,
+            error or type(error).__name__,
+            exc_info=None if expected else error,
+        )
+        if (entry := self.config_entry) is None:
+            return
+        if isinstance(error, AuthError):
+            entry.async_start_reauth(self.hass)
+        elif isinstance(error, ConfigEntryAuthFailed):  # InfluxDB's token, as in a sync
+            self._raise_influxdb_issue()
+
+    def _backfill_stopped(self, start: date, day: date) -> None:
+        """Raise the repair: a backfill from `start` is to be continued from `day`, or from the
+        day an earlier one stopped at when this one started after that."""
+        if (entry := self.config_entry) is None:
+            return
+        earlier = self._backfill_missing_from()
+        missing_from = earlier if earlier and earlier < start.isoformat() else day.isoformat()
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            backfill_issue_id(entry.entry_id),
+            is_fixable=False,
+            is_persistent=True,  # the days are still missing after a restart
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=BACKFILL_STOPPED_ISSUE,
+            translation_placeholders={"name": entry.title, "date": missing_from},
+            data={"date": missing_from},
+        )
+
+    def _backfill_completed(self, start: date) -> None:
+        """Clear the repair, unless this backfill started after the day the last one stopped at."""
+        missing_from = self._backfill_missing_from()
+        if missing_from and start.isoformat() <= missing_from and (entry := self.config_entry):
+            ir.async_delete_issue(self.hass, DOMAIN, backfill_issue_id(entry.entry_id))
+
+    def _backfill_missing_from(self) -> str | None:
+        """The day (ISO) the repair names; None without a repair."""
+        if (entry := self.config_entry) is None:
+            return None
+        issue = ir.async_get(self.hass).async_get_issue(DOMAIN, backfill_issue_id(entry.entry_id))
+        return None if issue is None else str((issue.data or {}).get("date"))
 
 
 def _chunk_window(start: date, end: date, max_days: int) -> Iterator[tuple[date, date]]:

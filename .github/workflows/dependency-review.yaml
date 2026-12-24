@@ -1,0 +1,25 @@
+# From ha-integration-kit: `mise run kit:update` rewrites this file.
+name: dependency-review
+
+# A push to main that adds a dependency with a known vulnerability fails
+# ([ci.github] steps has "dependency_review" in kit.toml; pull_request has it: on pull requests
+# too). It reads GitHub's dependency graph: on for a public repository, a setting (Security) for
+# a private one.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    # not the push that creates the branch: there is nothing to compare it with
+    if: github.event.before != '0000000000000000000000000000000000000000'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          # a push names no pull request: what it brought, from the commit before it
+          base-ref: ${{ github.event.pull_request.base.sha || github.event.before }}
+          head-ref: ${{ github.event.pull_request.head.sha || github.sha }}

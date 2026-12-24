@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+import traceback
 from typing import Any
 from urllib.request import urlopen
 
@@ -25,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 SCRIPTS = Path("tools/kit/scripts")
 COPIER_VERSION = "9.19.1"
 ZIZMOR_VERSION = "1.33.1"
+PACKAGING_VERSION = "26.4"  # release.py, run without the project environment
 NPM_QUIET = ["--no-audit", "--no-fund", "--loglevel=error"]
 
 type Task = Callable[[list[str]], int]
@@ -78,9 +80,12 @@ def domain() -> str:
 
 @task("lint")
 def lint(args: list[str]) -> int:
-    """ruff check and format check, and zizmor on the workflows (offline, no GitHub token)."""
+    """ruff check and format check, and zizmor on the workflows (offline, no GitHub token; a
+    component not on GitHub has none)."""
     run("uv", "run", "ruff", "check", ".", *args)
     run("uv", "run", "ruff", "format", "--check", ".")
+    if not Path(".github/workflows").is_dir():
+        return 0
     run(
         "uvx",
         f"zizmor=={ZIZMOR_VERSION}",
@@ -154,6 +159,14 @@ def clean(args: list[str]) -> int:
     return 0
 
 
+def python_runs(python: Path) -> bool:
+    """Whether this Python starts: not when its link is dead, or it is another system's."""
+    try:
+        return subprocess.run([python, "-c", ""], capture_output=True, check=False).returncode == 0
+    except OSError:
+        return False
+
+
 @task("hassfest")
 def hassfest(args: list[str]) -> int:
     """hassfest of the latest Home Assistant on PyPI (as CI: the manifest may use keys newer than
@@ -168,6 +181,8 @@ def hassfest(args: list[str]) -> int:
         shutil.rmtree(partial, ignore_errors=True)
         run(
             "git",
+            "-c",
+            "advice.detachedHead=false",  # a tag is checked out: git's advice is not for us
             "clone",
             "--quiet",
             "--depth",
@@ -179,8 +194,9 @@ def hassfest(args: list[str]) -> int:
         )
         partial.rename(core)
     python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-    if not (venv / ".complete").is_file():
-        # .complete marks a finished install: a failed one is made again on the next run
+    if not (venv / ".complete").is_file() or not python_runs(python):
+        # .complete marks a finished install: a failed one is made again on the next run, and so
+        # is one whose python is another machine's (a folder shared by a Mac and a sandbox)
         shutil.rmtree(venv, ignore_errors=True)
         run("uv", "venv", "--quiet", "--python", "3.14", venv)
         packages = [f"homeassistant=={version}", "infrared_protocols", "pipdeptree", "tqdm"]
@@ -438,9 +454,100 @@ FEATURE_USES = {
     "http": _kit_import("http"),
     "connection": _kit_import("connection", "coordinator"),
     "cards": _kit_import("cards", "frontend") + r"|from\s+\S*kit/kit-card",
+    "imaging": _kit_import("imaging", "variants"),
+    "video": _kit_import("video", "variants"),
     "dev": r"(from|import)\s+(devha|devenv)\b",
-    "next_ha": r"(?!)",
 }
+
+# kit.toml's repository settings, as copier.yml's questions: `repository`, `release`, [ci] with
+# the kit's `checks` and `weekly` (ci_checks, ci_weekly), and one block per CI service
+# ([ci.github] with its `steps` and `pull_request`: ci_github, ci_github_steps,
+# ci_github_pull_request). Passed to copier on an update, so
+# changing one in kit.toml changes the files it chooses.
+CI_GITHUB = ("steps", "pull_request")
+SETTINGS = (
+    "repository",
+    "release",
+    "ci_checks",
+    "ci_weekly",
+    "ci_github",
+    *(f"ci_github_{k}" for k in CI_GITHUB),
+)
+
+
+# What kit.toml may hold, and the values of each list or choice (copier.yml's choices).
+KIT_TOML = {"features", "repository", "release", "ci"}
+CHOICES: dict[str, tuple[str, ...]] = {
+    "release": ("none", "tag", "github", "github-pr"),
+    "ci.checks": ("check", "oldest-ha", "hassfest"),
+    "ci.weekly": ("stable", "beta"),
+    "ci.github.steps": (
+        "hacs",
+        "codeql",
+        "dependabot",
+        "dependency_review",
+        "scorecard",
+        "windows",
+    ),
+    "ci.github.pull_request": ("hacs", "codeql", "dependency_review"),
+}
+
+
+def check_kit_toml(toml: dict[str, Any]) -> None:
+    """kit.toml holds only what the kit reads, with values it knows: a misspelt key would be
+    ignored without a word, and copier answers a wrong value with a page of traceback."""
+    ci = toml.get("ci", {})
+    github = ci.get("github") or {}
+    unknown = [
+        *sorted(set(toml) - KIT_TOML),
+        *(f"[ci] {k}" for k in sorted(set(ci) - {"checks", "weekly", "github"})),
+        *(f"[ci.github] {k}" for k in sorted(set(github) - set(CI_GITHUB))),
+    ]
+    if unknown:
+        raise TaskError(
+            f"kit.toml: unknown {', '.join(unknown)} (it holds features, repository, release, "
+            "[ci] checks and weekly, [ci.github] steps and pull_request)"
+        )
+    given = {
+        "release": [toml["release"]] if "release" in toml else [],
+        "ci.checks": ci.get("checks", []),
+        "ci.weekly": ci.get("weekly", []),
+        "ci.github.steps": github.get("steps", []),
+        "ci.github.pull_request": github.get("pull_request", []),
+    }
+    for key, values in given.items():
+        bad = [v for v in values if v not in CHOICES[key]]
+        if bad:
+            name = key.rsplit(".", 1)[-1]
+            raise TaskError(
+                f"kit.toml: {name} cannot be {', '.join(map(repr, bad))}: "
+                f"one of {', '.join(CHOICES[key])}"
+            )
+    if str(toml.get("release", "")).startswith("github") and "github" not in ci:
+        raise TaskError(f'kit.toml: release = "{toml["release"]}" needs a [ci.github] block')
+
+
+def settings_wanted() -> dict[str, object]:
+    """The repository settings kit.toml has, as copier's answers (none without kit.toml). A
+    kit.toml with `release` is of the settings: no [ci.github] block there means no GitHub CI.
+    One from before them has no CI blocks at all: its CI is left to copier."""
+    if not Path("kit.toml").is_file():
+        return {}
+    toml = tomllib.loads(Path("kit.toml").read_text(encoding="utf-8"))
+    check_kit_toml(toml)
+    found: dict[str, object] = {k: toml[k] for k in ("repository", "release") if k in toml}
+    ci = toml.get("ci", {})
+    for key in ("checks", "weekly"):
+        if key in ci:
+            found[f"ci_{key}"] = list(ci[key])
+    github = ci.get("github")
+    if github is not None or "release" in toml:
+        found["ci_github"] = github is not None
+    if github is not None:
+        for key in CI_GITHUB:
+            if key in github:
+                found[f"ci_github_{key}"] = list(github[key])
+    return found
 
 
 def kit_paths(lock_text: str) -> set[str]:
@@ -475,10 +582,20 @@ def features_wanted() -> tuple[list[str], list[str]] | None:
     if not Path("kit.toml").is_file():
         return None
     wanted = tomllib.loads(Path("kit.toml").read_text(encoding="utf-8")).get("features", [])
+    if not isinstance(wanted, list) or not all(isinstance(f, str) for f in wanted):
+        raise TaskError('kit.toml: features is a list of names, such as ["actions", "dev"]')
     wanted = sorted(set(wanted))
     unknown = sorted(set(wanted) - set(FEATURE_USES))
     if unknown:
-        raise TaskError(f"unknown features in kit.toml: {unknown} (see FEATURE_USES)")
+        # A feature newer than this installed kit.py: do not block the update that brings the
+        # kit.py which knows it. Pass it to copier, which checks it against the template being
+        # updated to (a real typo fails there, naming the valid choices).
+        print(
+            f"warning: kit.toml features not known to the installed kit ({unknown}); passing "
+            "them to copier, which checks them against the template being updated to (a "
+            "misspelt one fails there with \"Invalid choice for 'features'\")",
+            file=sys.stderr,
+        )
     answers = Path(".copier-answers.yml").read_text(encoding="utf-8")
     now = [f for f in FEATURE_USES if f == "panel" and "\npanel: true" in answers]
     block = answers.split("\nfeatures:", 1)[1] if "\nfeatures:" in answers else ""
@@ -493,7 +610,8 @@ def still_used(features: list[str]) -> dict[str, list[str]]:
     used: dict[str, list[str]] = {}
     files = own_files()
     for feature in features:
-        pattern = re.compile(FEATURE_USES[feature])
+        # an unknown (newer) feature has no usage pattern here; (?!) never matches
+        pattern = re.compile(FEATURE_USES.get(feature, r"(?!)"))
         hits = [
             path.as_posix()
             for path in files
@@ -506,8 +624,50 @@ def still_used(features: list[str]) -> dict[str, list[str]]:
     return used
 
 
+# The component's own code among the starters. The rest (README, kit.toml, hacs.json, ...) an
+# update may still write: hacs.json comes with the hacs step.
+STARTER_CODE = ("custom_components/", "frontend/", "tests/")
+_update_started = False
+
+
 @task("kit:update")
 def kit_update(args: list[str]) -> int:
+    """_kit_update, and the tree back as it was when it fails after copier started: copier may
+    have left .copier-answers.yml on the new kit version with only some of its files. The tree
+    was clean before (checked first), so everything changed or new since is the failed
+    update's."""
+    try:
+        return _kit_update(args)
+    except BaseException as error:
+        if not _update_started or isinstance(error, KeyboardInterrupt):
+            raise
+        if isinstance(error, TaskError):
+            print(error, file=sys.stderr)
+        elif not isinstance(error, SystemExit):
+            traceback.print_exc()
+        subprocess.run(["git", "reset", "--hard", "--quiet", "HEAD"], check=False)
+        subprocess.run(["git", "clean", "-fd", "--quiet"], check=False)
+        raise TaskError(
+            "the update failed (see above); the working tree is back as it was before"
+        ) from None
+
+
+def _kit_source_is_there() -> None:
+    """A component made from a checkout of the kit names that folder as copier was given it,
+    relative to where copier ran: say so, instead of copier's traceback."""
+    answers = Path(".copier-answers.yml").read_text(encoding="utf-8")
+    found = re.search(r"^_src_path:\s*(.+?)\s*$", answers, re.MULTILINE)
+    source = found.group(1).strip("'\"") if found else ""
+    if not source or re.match(r"[\w+.-]+:|git@", source) or Path(source).expanduser().is_dir():
+        return  # a URL (gh:owner/repo, https://...), or a folder that is there
+    raise TaskError(
+        f"the kit is not at {source} (_src_path in .copier-answers.yml, a path as copier got "
+        "it): set it to the checkout's absolute path, or to gh:MarZab/ha-integration-kit with a "
+        "_commit that repository has"
+    )
+
+
+def _kit_update(args: list[str]) -> int:
     """copier update from the newest template release (or --vcs-ref main / a tag), adding the
     features kit.toml lists (features are never removed); needs a clean
     working tree, conflicts are left as markers (or .rej files). Afterwards it warns about kit
@@ -519,6 +679,7 @@ def kit_update(args: list[str]) -> int:
     ).stdout
     if dirty.strip():
         raise TaskError("commit or stash your changes first (copier merges into a clean tree)")
+    _kit_source_is_there()
     data: list[str] = []
     chosen: list[str] | None = None
     if (features := features_wanted()) is not None:
@@ -529,10 +690,34 @@ def kit_update(args: list[str]) -> int:
         chosen = sorted(set(wanted) | set(now))
         kit_features = [f for f in chosen if f != "panel"]
         data = ["-d", f"features={json.dumps(kit_features)}", "-d", f"panel={'panel' in chosen}"]
+    settings = settings_wanted()
+    for key, value in settings.items():
+        # copier reads a str answer as given, a bool or list as YAML (JSON is YAML)
+        data += ["-d", f"{key}={value if isinstance(value, str) else json.dumps(value)}"]
+    asked = [k for k in SETTINGS if k not in settings]
+    if settings.get("ci_github") is False:
+        asked = [k for k in asked if not k.startswith("ci_github_")]  # no GitHub CI: none of it
+    if Path("kit.toml").is_file() and asked:
+        print(
+            f"kit.toml does not set {', '.join(asked)}: they stay as .copier-answers.yml has "
+            "them (set them in kit.toml to choose them there)"
+        )
     old_lock = Path(".kit-lock.json").read_text() if Path(".kit-lock.json").is_file() else ""
     package = Path("package.json")
     old_package = package.read_bytes() if package.is_file() else None
-    run("uvx", f"copier=={COPIER_VERSION}", "update", "--skip-answered", *data, *args)
+    old_pyproject = Path("pyproject.toml").read_bytes()
+    # Without a terminal copier cannot ask: a question that is new to this component (a feature
+    # just added brings its own, such as frontend_version) takes its default.
+    quiet = [] if sys.stdin.isatty() or "--defaults" in args else ["--defaults"]
+    global _update_started
+    _update_started = True
+    copier = ["uvx", f"copier=={COPIER_VERSION}", "update", "--skip-answered", *quiet, *data, *args]
+    if set(chosen or []) - set(FEATURE_USES):
+        _copier_checks_features(copier)
+    else:
+        run(*copier)
+    added = set(chosen or []) - set(features[1] if features else [])
+    keep_starters(sorted(added))
     if package.is_file() and package.read_bytes() != old_package:
         # the kit's package.json may name new dependencies: the lock follows, or `npm ci` fails
         if shutil.which("npm"):
@@ -543,6 +728,7 @@ def kit_update(args: list[str]) -> int:
                 "package-lock.json) and commit package-lock.json",
                 file=sys.stderr,
             )
+    renew_uv_lock(old_pyproject)
     if chosen is not None and features and chosen != features[0]:
         # kit.toml (the component's own, copier leaves it) lists what the component now has
         text = Path("kit.toml").read_text(encoding="utf-8")
@@ -554,21 +740,107 @@ def kit_update(args: list[str]) -> int:
     status = subprocess.run(
         ["git", "status", "--porcelain", "--no-renames"], check=True, capture_output=True, text=True
     ).stdout.splitlines()
+    import kitlock  # next to this file
+
     for line in status:
         path = line[3:].strip('"')
-        if line[:2].strip() == "D" and path not in kit:
+        if line[:2].strip() != "D":
+            continue
+        if path not in kit and not path.startswith(".github/"):
             subprocess.run(["git", "checkout", "--", path], check=True)
             print(f"kept {path} (the component's own; copier removed it)")
+        elif not kitlock.in_kit_folder(path):
+            # also the kit's rendered files in .github/ (codeql.yaml, dependabot.yml), which the
+            # lock does not list: a switched-off step would otherwise keep running unnoticed
+            # the kit removes files only in its own folders
+            subprocess.run(["git", "checkout", "--", path], check=True)
+            print(
+                f"warning: kept {path}: the settings no longer choose it, delete it yourself",
+                file=sys.stderr,
+            )
     settings_after_update()
     for feature, files in unused_features().items():
+        if feature in added:
+            continue  # just added: of course nothing uses it yet
         print(
-            f"warning: the component does not use the {feature} feature's kit files "
-            f"({', '.join(files)}); delete them by hand if it never will",
+            f"note: no code of the component uses the {feature} feature yet "
+            f"({', '.join(files)}). Its kit files stay while kit.toml lists it.",
             file=sys.stderr,
         )
     print()
     run("git", "status", "--short")
     return 0
+
+
+def renew_uv_lock(old_pyproject: bytes) -> None:
+    """The kit's pins are in pyproject.toml: when an update changed them, uv.lock follows. What
+    stops it (a conflict in the pins or the file, no network) is the component's to solve."""
+    if not Path("uv.lock").is_file() or Path("pyproject.toml").read_bytes() == old_pyproject:
+        return
+    if subprocess.run(["uv", "lock", "--quiet"], check=False).returncode:
+        print(
+            "warning: uv.lock is not renewed (uv's reason is above): solve it, then run "
+            "`uv lock` and commit uv.lock",
+            file=sys.stderr,
+        )
+
+
+def _copier_checks_features(copier: list[str]) -> None:
+    """copier update with a kit.toml feature this kit.py does not know: the template being
+    updated to knows it (a newer kit's), or copier refuses it with a page of traceback, of
+    which only its last line is shown."""
+    found = shutil.which(copier[0])
+    result = subprocess.run(
+        [found or copier[0], *copier[1:]], stderr=subprocess.PIPE, text=True, check=False
+    )
+    refusal = [
+        line for line in result.stderr.splitlines() if "Invalid choice for 'features'" in line
+    ]
+    if result.returncode and refusal:
+        raise TaskError(f"kit.toml: {refusal[-1].split('Invalid choice for ')[-1]}")
+    sys.stderr.write(result.stderr)
+    if result.returncode:
+        raise SystemExit(result.returncode)
+
+
+def keep_starters(added: list[str]) -> None:
+    """The starter files (.kit-lock.json's `starters`) are a new component's first code: copier
+    writes them once, and from then on they are the component's. An update still renders them:
+    it writes the ones that are not there (those of a feature added now or earlier, and ones the
+    component deleted), which nothing in the component's own __init__.py sets up, and it merges
+    into the others what the starter of a feature added earlier would have had, as conflicts.
+    Put every one back as it was committed (the tree was clean before): none where there was
+    none."""
+    import kitlock  # next to this file
+
+    starters = kitlock.Lock.load(Path.cwd(), domain()).starter_paths()
+    status = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=all", "--no-renames"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+    removed = []
+    for line in status:
+        path = line[3:].strip('"')
+        if path not in starters or not path.startswith(STARTER_CODE):
+            continue
+        if not line.startswith("??"):
+            subprocess.run(["git", "checkout", "--quiet", "HEAD", "--", path], check=True)
+            continue
+        Path(path).unlink()
+        removed.append(path)
+        for folder in Path(path).parents:  # folders it leaves empty
+            if folder == Path() or any(folder.iterdir()):
+                break
+            folder.rmdir()
+    if removed and added:
+        print(
+            f"added {', '.join(added)}: the kit's files are here. Left out the starter's "
+            "example code: it is a new component's first code, and nothing here sets it up. "
+            "The feature's page says how to use it: "
+            "https://marzab.github.io/ha-integration-kit/features/"
+        )
 
 
 def settings_after_update() -> None:
@@ -585,14 +857,14 @@ def settings_after_update() -> None:
 
 def unused_features() -> dict[str, list[str]]:
     """Features whose kit files are here but no code of the component's own imports them (the
-    dev and next_ha features are used through their tasks and workflow)."""
+    dev feature is used through its tasks)."""
     import kitlock  # next to this file
 
     lock = kitlock.Lock.load(Path.cwd(), domain())
     by_feature = {
         feature: sorted(p for p in paths if Path(p).is_file() and "test" not in Path(p).parts[0])
         for feature, paths in lock.by_feature().items()
-        if feature in FEATURE_USES and feature not in ("dev", "next_ha")
+        if feature in FEATURE_USES and feature != "dev"
     }
     by_feature = {feature: paths for feature, paths in by_feature.items() if paths}
     used = still_used(sorted(by_feature))
@@ -615,16 +887,64 @@ def kit_ha(args: list[str]) -> int:
 @task("release")
 def release(args: list[str]) -> int:
     """VERSION|patch|minor|major|beta|rc|final [--dry-run] [--yes] [--branch]"""
-    run("uv", "run", "python", SCRIPTS / "release.py", *args)
+    if "--tag" in args:
+        raise TaskError("a merged release is tagged by CI (release-on-merge.yaml), not by hand")
+    return _release_py(args)
+
+
+def mise_task(*command: str) -> Task:
+    """A task that runs another with fixed arguments (and its own after them)."""
+
+    def task(args: list[str]) -> int:
+        run("mise", "run", *command, *args)
+        return 0
+
+    return task
+
+
+# The kit's CI checks: CI runs every ci:* task (each a job of its own), and weekly every
+# weekly:* task. Each task file is written while kit.toml's [ci] checks or weekly lists it.
+TASKS["ci:check"] = mise_task("check")
+TASKS["ci:oldest-ha"] = mise_task("kit:ha", "minimum", "--trial")
+TASKS["ci:hassfest"] = mise_task("hassfest")
+TASKS["weekly:stable"] = mise_task("kit:ha", "stable", "--trial")
+TASKS["weekly:beta"] = mise_task("kit:ha", "beta", "--trial")
+
+
+def release_tag(args: list[str]) -> int:
+    """CI on a merge to the default branch (release-on-merge.yaml runs `kit.py release:tag`; no
+    mise task): tag the version when it is new and CHANGELOG.md has its section; tag and created
+    go to GITHUB_OUTPUT."""
+    return _release_py(["--tag", *args])
+
+
+# Commands only CI runs, with no mise task (kit.py <name>): release-on-merge.yaml's tagging.
+CI_COMMANDS: dict[str, Task] = {"release:tag": release_tag}
+
+
+def _release_py(args: list[str]) -> int:
+    # release.py needs only packaging: no project environment, so CI's tag job (--tag) does not
+    # install the integration's test dependencies
+    run(
+        "uv",
+        "run",
+        "--no-project",
+        "--with",
+        f"packaging=={PACKAGING_VERSION}",
+        "python",
+        SCRIPTS / "release.py",
+        *args,
+    )
     return 0
 
 
 def main(argv: Sequence[str]) -> int:
-    if not argv or argv[0] not in TASKS:
+    commands = {**TASKS, **CI_COMMANDS}
+    if not argv or argv[0] not in commands:
         print(f"usage: kit.py <{'|'.join(sorted(TASKS))}> [args...]", file=sys.stderr)
         return 2
     try:
-        return TASKS[argv[0]](list(argv[1:]))
+        return commands[argv[0]](list(argv[1:]))
     except TaskError as err:
         print(f"{argv[0]}: {err}", file=sys.stderr)
         return 1

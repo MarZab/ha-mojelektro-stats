@@ -47,7 +47,6 @@ def dev_install() -> Iterator[ModuleType]:
     [
         (None, [], {}),
         ([{"name": "x"}], [{"name": "x"}], {}),
-        ({"config": [{"name": "x"}]}, [{"name": "x"}], {}),
         ({"subentries": {"inbox": [[{"a": 1}]]}}, [], {"inbox": [[{"a": 1}]]}),
     ],
 )
@@ -103,17 +102,3 @@ def test_install_stops_at_a_subentry_that_needs_input(dev_install: ModuleType) -
     lines = dev_install.add_subentries(FakeHA(have=[], stop_at=1), "entry", wanted)
     stopped = "inbox: the subentry flow stopped at user {'base': 'x'}"
     assert lines == ["added inbox: Family", stopped]
-
-
-def test_the_first_configuration_loads_only_what_is_needed() -> None:
-    sys.path.insert(0, str(SCRIPTS))
-    try:
-        devenv = importlib.import_module("devenv")
-    finally:
-        sys.path.remove(str(SCRIPTS))
-    import yaml
-
-    config = yaml.safe_load(devenv.first_config("demo"))
-    assert "default_config" not in config
-    assert config["homeassistant"]["country"]
-    assert config["logger"]["logs"] == {"custom_components.demo": "debug"}

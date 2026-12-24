@@ -1,0 +1,12 @@
+#!/usr/bin/env -S uv run --no-project --quiet python
+# MISE description="Weekly: the tests on the newest Home Assistant"
+# From ha-integration-kit: `mise run kit:update` rewrites this file, and writes it only while
+# kit.toml's [ci] weekly lists "stable". The task is kit.py's "weekly:stable"
+# (tools/kit/scripts/kit.py); arguments after `--` go to it.
+from pathlib import Path
+import sys
+
+sys.path[0] = str(Path(__file__).resolve().parents[1] / "scripts")
+import kit  # noqa: E402
+
+sys.exit(kit.main(["weekly:stable", *sys.argv[1:]]))

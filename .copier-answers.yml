@@ -1,20 +1,36 @@
 # Answers to ha-integration-kit; `mise run kit:update` reads them. Do not edit by hand.
-_commit: v2026.12.2
+_commit: v2026.12.3.1
 _src_path: gh:MarZab/ha-integration-kit
+ci_checks:
+- check
+- oldest-ha
+- hassfest
+ci_github: true
+ci_github_pull_request: []
+ci_github_steps:
+- hacs
+- codeql
+- dependabot
+- dependency_review
+ci_weekly:
+- stable
+- beta
 codeowner: MarZab
 description: Electricity readings from Moj Elektro (Slovenia) into Home Assistant
     statistics and InfluxDB
 dev_port: 8127
 domain: mojelektro_stats
 features:
+- database
 - connection
 - dev
-- next_ha
-github_repo: MarZab/ha-mojelektro-stats
-ha_version: 2026.12.0
+ha_version: 2026.12.3
 integration_type: service
 iot_class: cloud_polling
+license: MIT
 min_ha_version: 2026.12.0
 name: Moj Elektro Stats
 panel: false
+release: github-pr
+repository: https://github.com/MarZab/ha-mojelektro-stats
 starter: false

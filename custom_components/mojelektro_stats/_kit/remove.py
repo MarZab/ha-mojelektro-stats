@@ -29,9 +29,12 @@ frontend version served in this run).
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable, Iterable
+import glob
 import logging
 from pathlib import Path
+import re
 import shutil
 from typing import Any
 
@@ -44,6 +47,7 @@ _LOGGER = logging.getLogger(__name__)
 
 _CLEANUPS: HassKey[dict[str, list[Callable[[], Awaitable[None]]]]] = HassKey("kit_cleanups")
 _IN_USE: HassKey[set[Path]] = HassKey("kit_in_use")
+_CACHE_LOCKS: HassKey[dict[str, asyncio.Lock]] = HassKey("kit_cache_locks")
 
 
 def cache_folder(hass: HomeAssistant, domain: str) -> Path:
@@ -57,6 +61,12 @@ def on_last_removal(
     """Run `cleanup` when the domain's last entry is deleted (the kit's modules: their stores
     and what they hold in memory, so adding the integration again starts empty)."""
     hass.data.setdefault(_CLEANUPS, {}).setdefault(domain, []).append(cleanup)
+
+
+def cache_lock(hass: HomeAssistant, domain: str) -> asyncio.Lock:
+    """Held while the domain's cache is removed, and by what makes files there and then marks them
+    `in_use`: a delete in between would take them."""
+    return hass.data.setdefault(_CACHE_LOCKS, {}).setdefault(domain, asyncio.Lock())
 
 
 def in_use(hass: HomeAssistant, path: Path) -> None:
@@ -110,6 +120,18 @@ def _remove_folder(folder: Path, keep: set[Path]) -> None:
         shutil.rmtree(folder)
 
 
+# A VersionedStore's copy from before an upgrade (store.py): <key>.v<major>.<minor>.<time>.
+_UPGRADE_COPY = re.compile(r"\.v\d+\.\d+\.\d{8}T\d{6}$")
+
+
+def _remove_upgrade_copies(storage: str, key: str) -> None:
+    """Remove the copies a removed store's upgrades left next to it (they hold the same data,
+    and nothing would ever remove them). Runs in the executor."""
+    for path in Path(storage).glob(f"{glob.escape(key)}.v*"):
+        if path.is_file() and _UPGRADE_COPY.fullmatch(path.name[len(key) :]):
+            path.unlink()
+
+
 async def async_remove_data(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -131,12 +153,17 @@ async def async_remove_data(
         folders.append(cache)
         entry_removed += removed
     kept = list(kept)
-    keep = await hass.async_add_executor_job(_resolved, [*hass.data.get(_IN_USE, set()), *kept])
 
     for store in entry_removed:
         await store.async_remove()
-    for folder in folders:
-        await hass.async_add_executor_job(_remove_folder, folder, keep)
+        await hass.async_add_executor_job(
+            _remove_upgrade_copies, hass.config.path(".storage"), store.key
+        )
+    async with cache_lock(hass, domain):
+        used = hass.data.get(_IN_USE, set())
+        keep = await hass.async_add_executor_job(_resolved, [*used, *kept])
+        for folder in folders:
+            await hass.async_add_executor_job(_remove_folder, folder, keep)
     if last:
         for cleanup in hass.data.get(_CLEANUPS, {}).get(domain, []):
             await cleanup()

@@ -1,6 +1,6 @@
 # From ha-integration-kit (.copier-answers.yml): `mise run kit:update` rewrites this file.
 #
-#   mise install       Python, uv and node at the pinned versions
+#   mise install       Python and uv at the pinned versions
 #   mise run setup     install the dev dependencies
 #   mise tasks         list every task
 #
@@ -29,6 +29,6 @@ DEV_TZ = "Europe/Ljubljana"
 # DEV_HA_VERSION = "2026.12.0"
 
 [task_config]
-# Folders of file tasks: each executable file is a task, its folder the prefix (tools/kit/dev/up
-# is dev:up). tools/kit/ is the kit's; tools/tasks/ this component's own (see tools/README.md).
+# Folders of file tasks: each executable file is a task, its folder the prefix (tools/kit/kit/update
+# is kit:update). tools/kit/ is the kit's; tools/tasks/ this component's own (see tools/README.md).
 includes = ["tools/kit", "tools/tasks"]

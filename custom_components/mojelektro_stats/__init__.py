@@ -8,8 +8,10 @@ import logging
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CoreState, HomeAssistant, callback
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_track_time_change
+from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util
 import httpx
 
@@ -33,19 +35,28 @@ from custom_components.mojelektro_stats.const import (
     CONF_USAGE_POINTS,
     DEFAULT_SYNC_ENABLED,
     DEFAULT_SYNC_TIME,
+    DOMAIN,
     INFLUXDB_V2,
     PLATFORMS,
     SERVER_TEST,
     SINK_INFLUXDB,
+    SINK_RAW,
     SINK_STATISTICS,
 )
 from custom_components.mojelektro_stats.coordinator import (
     MojElektroConfigEntry,
     MojElektroDataUpdateCoordinator,
+    backfill_issue_id,
 )
 from custom_components.mojelektro_stats.dispatcher import Dispatcher
 from custom_components.mojelektro_stats.settings import CannotSplit, split, usage_points
-from custom_components.mojelektro_stats.sinks import InfluxDBSink, Sink, StatisticsSink
+from custom_components.mojelektro_stats.sinks import (
+    InfluxDBSink,
+    RawSink,
+    Sink,
+    StatisticsSink,
+    database_path,
+)
 from custom_components.mojelektro_stats.sync_store import (
     SyncStore,
     positions_from,
@@ -144,7 +155,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: MojElektroConfigEntry) -
     )
     await stack.enter_async_context(client)
 
-    sinks: dict[str, Sink] = {SINK_STATISTICS: StatisticsSink(hass)}
+    raw = RawSink(hass)
+    stack.push_async_callback(raw.async_close)
+    sinks: dict[str, Sink] = {SINK_STATISTICS: StatisticsSink(hass), SINK_RAW: raw}
 
     influx_cfg: dict[str, Any] | None = entry.options.get(CONF_INFLUXDB)
     if influx_cfg:
@@ -171,19 +184,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: MojElektroConfigEntry) -
         stored=stored,
     )
     coordinator.runtime_stack = stack
+    coordinator.raw = raw
 
     entry.runtime_data = coordinator
 
     # Configure saves the options and Home Assistant reloads the entry (OptionsFlowWithReload):
     # the sinks and the schedule are built again.
 
-    try:
-        await coordinator.async_config_entry_first_refresh()
-    except BaseException:
-        # Not ready (Home Assistant retries the setup) or the token expired: close the HTTP
-        # clients now, as unload would.
-        await stack.aclose()
-        raise
+    if hass.state is CoreState.running:
+        try:
+            await coordinator.async_config_entry_first_refresh()
+        except BaseException:
+            # Not ready (Home Assistant retries the setup) or the token expired: close the HTTP
+            # clients now, as unload would.
+            await stack.aclose()
+            raise
+    else:
+        # The recorder writes nothing before Home Assistant has started, which waits for this
+        # setup: a sync that waits for the recorder here would block the start.
+        async def _first_sync(_hass: HomeAssistant) -> None:
+            await coordinator.async_refresh()
+
+        entry.async_on_unload(async_at_started(hass, _first_sync))
 
     # Daily sync at the configured local time (default 06:00), unless turned
     # off. The API publishes prior-day data, so a morning run picks up a
@@ -197,6 +219,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: MojElektroConfigEntry) -
 
         @callback
         def _daily_refresh(now: datetime) -> None:
+            if hass.state is not CoreState.running:
+                return  # the first sync, after the start, fetches the same days
             hass.async_create_task(coordinator.async_refresh(), "mojelektro_stats daily sync")
 
         entry.async_on_unload(
@@ -226,6 +250,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: MojElektroConfigEntry) 
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """The integration was deleted: its sync positions go with it (the statistics and InfluxDB
-    data stay)."""
-    await async_remove_data(hass, entry, entry_stores=[sync_store_key(entry.entry_id)])
+    """The integration was deleted: its sync positions go with it (the statistics, the
+    InfluxDB data and the raw readings stay), and so does the repair of a stopped backfill."""
+    ir.async_delete_issue(hass, DOMAIN, backfill_issue_id(entry.entry_id))
+    await async_remove_data(
+        hass,
+        entry,
+        entry_stores=[sync_store_key(entry.entry_id)],
+        kept=[database_path(hass)],
+    )

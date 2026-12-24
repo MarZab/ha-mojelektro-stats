@@ -2,9 +2,9 @@
 
 Calls `async_add_external_statistics` once per (usage_point, reading_type) batch.
 HA's recorder upserts on `(statistic_id, start_ts)`, so re-importing the same
-hour is idempotent during normal sync. Manual backfill passes a `replace_window`
-so existing rows in that half-open date range are deleted first — stale hours
-are removed and cumulative energy baselines stay correct.
+hour is idempotent: a sync reads the last days again. Manual backfill passes a
+`replace_window` so existing rows in that half-open range of days are deleted
+first and stale hours are removed.
 
 HA requires statistics timestamps at the top of the hour. Source readings are
 15-minute samples (KOLICINA — per-interval deltas) or 24-hour state (STANJE —
@@ -12,9 +12,11 @@ cumulative meter total). Both need different handling:
 - Energy 15-min (A_/R_ KOLICINA): readings are stamped at the end of their
   slot, so each goes into the hour of `timestamp - 1 s`
   (`_closing_hour_start`). Aggregate the 4 quarter-hour values into a
-  single hourly delta, then accumulate forward from the last sum already
-  stored in HA. (Without that baseline, each chunked batch restarts cumulative
+  single hourly delta, then accumulate forward from the last sum stored before
+  them. (Without that baseline, each chunked batch restarts cumulative
   at 0 and HA reads the boundary as a negative-consumption meter reset.)
+  Stored hours the API left out this time keep their energy, and every row after
+  the written ones is shifted by what changed, so the sum never steps.
 - Energy daily (A_/R_ STANJE): each value is already the cumulative meter
   total; `sum = value` directly, no accumulation. The row is placed at the
   Europe/Ljubljana midnight that starts the day the reading closes (see
@@ -25,7 +27,9 @@ cumulative meter total). Both need different handling:
 
 from __future__ import annotations
 
+import asyncio
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 import logging
 from typing import Final
@@ -41,6 +45,7 @@ from homeassistant.components.recorder.models import (
 from homeassistant.components.recorder.statistics import (
     async_add_external_statistics,
 )
+from homeassistant.components.recorder.tasks import SynchronizeTask
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.recorder import get_instance, session_scope
 from homeassistant.util import dt as dt_util
@@ -65,16 +70,32 @@ _VRSTA_STATE: Final = "STANJE"
 _METER_TZ: Final = ZoneInfo("Europe/Ljubljana")
 
 
+@dataclass(frozen=True)
+class _Stored:
+    """What the recorder holds of one statistic around a span of hours."""
+
+    before: float | None  # the sum of the last row before the span; None: there is no such row
+    rows: list[tuple[datetime, float]]  # (hour, sum) in the span, in order
+    more: bool  # there are rows after the span
+
+    @property
+    def last_sum(self) -> float:
+        """The sum the rows after the span go on from."""
+        return self.rows[-1][1] if self.rows else self.before or 0.0
+
+    def energy(self) -> dict[datetime, float]:
+        """Each stored hour's own energy."""
+        energy: dict[datetime, float] = {}
+        previous = self.before or 0.0
+        for hour, total in self.rows:
+            energy[hour] = total - previous
+            previous = total
+        return energy
+
+
 class StatisticsSink:
     def __init__(self, hass: HomeAssistant) -> None:
         self._hass = hass
-        # In-memory baseline cache: maps statistic_id -> (last_hour_written,
-        # final_cumulative). Lets back-to-back chunks within a single coordinator
-        # cycle pick up exactly where the previous chunk's cumulative left off,
-        # without racing the recorder's async write queue. The stored hour also
-        # prevents double-counting when API fetch windows overlap on their end
-        # date (each chunk's start equals the previous chunk's end).
-        self._tail: dict[str, tuple[datetime, float]] = {}
 
     async def write(
         self,
@@ -100,15 +121,6 @@ class StatisticsSink:
         up_slug = slug_usage_point(usage_point)
         rt_slug = slug_reading_type(reading_type).replace("-", "_")
         statistic_id = f"{STATISTIC_ID_PREFIX}:{up_slug}_{rt_slug}"
-        if replace_window is not None:
-            window_start, window_stop = _window_to_datetimes(replace_window)
-            cached = self._tail.get(statistic_id)
-            if cached is not None:
-                cached_last_hour, _ = cached
-                if window_start <= cached_last_hour < window_stop:
-                    del self._tail[statistic_id]
-            await self._delete_statistics_in_window(statistic_id, window_start, window_stop)
-
         metadata = StatisticMetaData(
             mean_type=(StatisticMeanType.NONE if has_sum else StatisticMeanType.ARITHMETIC),
             has_sum=has_sum,
@@ -133,100 +145,72 @@ class StatisticsSink:
         if not hourly:
             return
 
-        first_hour = min(hourly)
-        baseline = 0.0
-        skip_through: datetime | None = None
-        if is_state and statistic_id not in self._tail:
-            _, prior_hour = await self._previous_sum_before(statistic_id, first_hour)
-            if prior_hour is None:
-                hourly[_previous_day_start(first_hour)] = list(hourly[first_hour])
-                first_hour = min(hourly)
-        if has_sum and not is_state:
-            from_cache, skip_through = self._resolve_baseline(statistic_id, first_hour)
-            if from_cache is not None:
-                baseline = from_cache
-            else:
-                # No usable in-memory anchor — fall back to the recorder.
-                # `async_add_external_statistics` is async-queued, so during
-                # a single coordinator cycle the just-written rows may not be
-                # in the DB yet; the cache above is the fast path.
-                baseline, skip_through = await self._previous_sum_before(statistic_id, first_hour)
+        window = None if replace_window is None else _window_to_datetimes(replace_window)
+        span_start, span_stop = min(hourly), max(hourly) + timedelta(hours=1)
+        if window is not None:
+            span_start, span_stop = min(span_start, window[0]), max(span_stop, window[1])
+        stored = await self._stored(statistic_id, span_start, span_stop)
 
-        if skip_through is not None:
-            hourly = {hour: values for hour, values in hourly.items() if hour > skip_through}
-            if not hourly:
-                return
-            first_hour = min(hourly)
+        data: list[StatisticData]
+        if is_state:
+            # STANJE: each reading is the meter's lifetime total at that moment. Pick the
+            # latest sample within the bucket (typically just one for 24 h period).
+            totals = {hour: round(max(values), 4) for hour, values in hourly.items()}
+            if stored.before is None:
+                first = min(totals)
+                totals[_previous_day_start(first)] = totals[first]
+            data = [StatisticData(start=hour, sum=totals[hour]) for hour in sorted(totals)]
+        elif is_energy:
+            energy = {
+                hour: value
+                for hour, value in stored.energy().items()
+                if window is None or not window[0] <= hour < window[1]
+            }
+            energy.update({hour: sum(values) for hour, values in hourly.items()})
+            cumulative = stored.before or 0.0
+            data = []
+            for hour in sorted(energy):
+                cumulative += energy[hour]
+                data.append(StatisticData(start=hour, sum=round(cumulative, 4)))
+        else:
+            # Instantaneous power (P/Q): not cumulative, so report the
+            # hour's distribution — mean plus the min/max envelope.
+            data = [
+                StatisticData(
+                    start=hour,
+                    mean=round(sum(values) / len(values), 4),
+                    min=round(min(values), 4),
+                    max=round(max(values), 4),
+                )
+                for hour, values in sorted(hourly.items())
+            ]
 
-        cumulative = baseline
-        data: list[StatisticData] = []
-        for hour in sorted(hourly):
-            values = hourly[hour]
-            datum = StatisticData(start=hour)
-            if is_state:
-                # STANJE: each reading is the meter's lifetime total at that
-                # moment. Pick the latest sample within the bucket (typically
-                # just one for 24 h period) and write it through.
-                cumulative = round(max(values), 4)
-                datum["sum"] = cumulative
-            elif has_sum:
-                cumulative += sum(values)
-                datum["sum"] = round(cumulative, 4)
-            else:
-                # Instantaneous power (P/Q): not cumulative, so report the
-                # hour's distribution — mean plus the min/max envelope.
-                datum["mean"] = round(sum(values) / len(values), 4)
-                datum["min"] = round(min(values), 4)
-                datum["max"] = round(max(values), 4)
-            data.append(datum)
-
+        if window is not None:
+            # Only what the new rows do not replace: interrupted here, nothing is missing.
+            await self._delete_statistics_in_window(
+                statistic_id, *window, keep=[row["start"] for row in data]
+            )
         async_add_external_statistics(self._hass, metadata, data)
-        if has_sum and not is_state:
-            # Remember our final cumulative so the next chunk in this cycle
-            # can pick up without a recorder round-trip.
-            self._tail[statistic_id] = (max(hourly), cumulative)
-        elif is_state:
-            # STANJE doesn't need a baseline; the tail entry only marks the
-            # statistic as already anchored for later chunks in this cycle.
-            self._tail[statistic_id] = (max(hourly), cumulative)
+        if is_energy and not is_state and stored.more:
+            shift = round(cumulative - stored.last_sum, 4)
+            if shift:
+                get_instance(self._hass).async_adjust_statistics(
+                    statistic_id, span_stop, shift, unit_str or ""
+                )
         _LOGGER.debug(
-            "Imported %d hourly statistics rows for %s (from %d raw samples, baseline=%s)",
+            "Imported %d hourly statistics rows for %s (from %d raw samples)",
             len(data),
             statistic_id,
             sum(len(v) for v in hourly.values()),
-            baseline,
         )
 
-    def _resolve_baseline(
-        self, statistic_id: str, first_hour: datetime
-    ) -> tuple[float | None, datetime | None]:
-        """Use the in-memory tail when continuing a chunked import.
-
-        Returns ``(None, None)`` when the cache is empty or when the cached
-        last hour is after ``first_hour`` (importing earlier history). When the
-        cached last hour equals ``first_hour`` the API window overlap is in
-        effect: keep the cumulative baseline but skip re-processing that hour.
-        """
-        cached = self._tail.get(statistic_id)
-        if cached is None:
-            return None, None
-        cached_last_hour, cached_sum = cached
-        if cached_last_hour > first_hour:
-            return None, None
-        return cached_sum, cached_last_hour
-
-    async def _previous_sum_before(
-        self, statistic_id: str, first_hour: datetime
-    ) -> tuple[float, datetime | None]:
-        """Return the stored ``sum`` and hour for the latest row strictly before
-        ``first_hour``. Falls back to ``(0.0, None)`` when there is no prior row.
-        """
+    async def _stored(self, statistic_id: str, start: datetime, stop: datetime) -> _Stored:
+        """The stored sums around ``[start, stop)``, after everything queued is written (the
+        previous chunk's rows are)."""
         recorder = get_instance(self._hass)
+        await async_wait_written(recorder)
         return await recorder.async_add_executor_job(
-            _sum_before_first_hour,
-            recorder,
-            statistic_id,
-            first_hour,
+            _stored_sums, recorder, statistic_id, start, stop
         )
 
     async def _delete_statistics_in_window(
@@ -234,8 +218,10 @@ class StatisticsSink:
         statistic_id: str,
         window_start: datetime,
         window_stop: datetime,
+        *,
+        keep: list[datetime],
     ) -> None:
-        """Remove long-term statistics rows in ``[window_start, window_stop)``."""
+        """Remove long-term statistics rows in ``[window_start, window_stop)`` but `keep`."""
         recorder = get_instance(self._hass)
         await recorder.async_add_executor_job(
             _delete_statistics_in_window,
@@ -243,7 +229,20 @@ class StatisticsSink:
             statistic_id,
             window_start,
             window_stop,
+            keep,
         )
+
+
+async def async_wait_written(recorder: Recorder) -> None:
+    """Until the recorder has written everything queued so far.
+
+    Not `Recorder.async_block_till_done`: it returns at once when the queue is empty, which it
+    also is while the recorder still writes the last import it took from it. The sums read then
+    are the old ones, and the energy statistics step.
+    """
+    written: asyncio.Future[None] = recorder.hass.loop.create_future()
+    recorder.queue_task(SynchronizeTask(written))
+    await written
 
 
 def _closing_hour_start(ts: datetime) -> datetime:
@@ -253,9 +252,8 @@ def _closing_hour_start(ts: datetime) -> datetime:
     00:00-00:15 and 01:00 covers 00:45-01:00. Taking the hour of
     ``timestamp - 1 s`` keeps each slot in the hour (and day, and month) it
     describes. Truncating the stamp itself would move every :00 slot into the
-    next hour, and at an API window boundary (windows return 00:15 of the first
-    day to 00:00 after the last) the two windows would share an hour, which
-    the overlap guard in `_resolve_baseline` then skipped, dropping readings.
+    next hour, and two back-to-back API windows (each returns 00:15 of its first
+    day to 00:00 after its last) would share an hour.
     """
     return (ts - timedelta(seconds=1)).replace(minute=0, second=0, microsecond=0)
 
@@ -283,11 +281,9 @@ def _local_midnight_utc(day: date) -> datetime:
 
 
 def _window_to_datetimes(window: tuple[date, date]) -> tuple[datetime, datetime]:
+    """The window's days as the API returns them: Slovenian days, not UTC ones."""
     start, stop = window
-    return (
-        datetime.combine(start, time.min, tzinfo=dt_util.UTC),
-        datetime.combine(stop, time.min, tzinfo=dt_util.UTC),
-    )
+    return _local_midnight_utc(start), _local_midnight_utc(stop)
 
 
 def _delete_statistics_in_window(
@@ -295,6 +291,7 @@ def _delete_statistics_in_window(
     statistic_id: str,
     window_start: datetime,
     window_stop: datetime,
+    keep: list[datetime],
 ) -> None:
     start_ts = window_start.timestamp()
     stop_ts = window_stop.timestamp()
@@ -310,37 +307,41 @@ def _delete_statistics_in_window(
                 Statistics.metadata_id == metadata_id,
                 Statistics.start_ts >= start_ts,
                 Statistics.start_ts < stop_ts,
+                Statistics.start_ts.not_in([start.timestamp() for start in keep]),
             )
         )
 
 
-def _sum_before_first_hour(
-    instance: Recorder,
-    statistic_id: str,
-    first_hour: datetime,
-) -> tuple[float, datetime | None]:
-    """Return ``(sum, hour)`` for the latest statistics row before ``first_hour``."""
-    first_ts = first_hour.timestamp()
-    with session_scope(session=instance.get_session()) as session:
+def _stored_sums(instance: Recorder, statistic_id: str, start: datetime, stop: datetime) -> _Stored:
+    start_ts, stop_ts = start.timestamp(), stop.timestamp()
+    with session_scope(session=instance.get_session(), read_only=True) as session:
         row = session.execute(
             select(StatisticsMeta.id).where(StatisticsMeta.statistic_id == statistic_id)
         ).one_or_none()
         if row is None:
-            return 0.0, None
-        metadata_id = row[0]
-        stat_row = session.execute(
+            return _Stored(None, [], False)
+        sums = (
             select(Statistics.start_ts, Statistics.sum)
-            .where(Statistics.metadata_id == metadata_id)
-            .where(Statistics.start_ts < first_ts)
-            .order_by(Statistics.start_ts.desc())
-            .limit(1)
+            .where(Statistics.metadata_id == row[0])
+            .where(Statistics.sum.is_not(None))
+        )
+        before = session.execute(
+            sums.where(Statistics.start_ts < start_ts).order_by(Statistics.start_ts.desc()).limit(1)
         ).one_or_none()
-        if stat_row is None:
-            return 0.0, None
-        start_ts, last_sum = stat_row
-        if last_sum is None or start_ts is None:
-            return 0.0, None
-        return float(last_sum), datetime.fromtimestamp(start_ts, tz=dt_util.UTC)
+        rows = session.execute(
+            sums.where(Statistics.start_ts >= start_ts, Statistics.start_ts < stop_ts).order_by(
+                Statistics.start_ts
+            )
+        ).all()
+        after = session.execute(sums.where(Statistics.start_ts >= stop_ts).limit(1)).first()
+        return _Stored(
+            None if before is None else float(before[1] or 0.0),
+            [
+                (datetime.fromtimestamp(ts or 0.0, tz=dt_util.UTC), float(total or 0.0))
+                for ts, total in rows
+            ],
+            after is not None,
+        )
 
 
 def _parse_ts(value: str | None) -> datetime | None:

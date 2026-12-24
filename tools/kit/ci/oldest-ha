@@ -1,0 +1,12 @@
+#!/usr/bin/env -S uv run --no-project --quiet python
+# MISE description="CI: the tests on the oldest Home Assistant supported"
+# From ha-integration-kit: `mise run kit:update` rewrites this file, and writes it only while
+# kit.toml's [ci] checks lists "oldest-ha". The task is kit.py's "ci:oldest-ha"
+# (tools/kit/scripts/kit.py); arguments after `--` go to it.
+from pathlib import Path
+import sys
+
+sys.path[0] = str(Path(__file__).resolve().parents[1] / "scripts")
+import kit  # noqa: E402
+
+sys.exit(kit.main(["ci:oldest-ha", *sys.argv[1:]]))

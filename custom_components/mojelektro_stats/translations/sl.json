@@ -18,7 +18,7 @@
       },
       "configure_measurements": {
         "title": "Nastavi meritve",
-        "description": "Za {naziv} ({identifikator}) — izberite katero koli kombinacijo Statistike in InfluxDB za vsako vrsto odčitka. Prazne vrstice se preskočijo.",
+        "description": "Za {naziv} ({identifikator}) — izberite katero koli kombinacijo Statistike, InfluxDB in surovih odčitkov za vsako vrsto odčitka. Prazne vrstice se preskočijo.",
         "data": {
           "A_PLUS_15MIN": "Prejeta delovna energija, A+ (15 min, kWh)",
           "A_MINUS_15MIN": "Oddana delovna energija, A- (15 min, kWh)",
@@ -140,7 +140,7 @@
       },
       "configure_measurements": {
         "title": "Nastavi meritve",
-        "description": "Za {naziv} ({identifikator}) — izberite katero koli kombinacijo Statistike in InfluxDB.",
+        "description": "Za {naziv} ({identifikator}) — izberite katero koli kombinacijo Statistike, InfluxDB in surovih odčitkov.",
         "data": {
           "A_PLUS_15MIN": "Prejeta delovna energija, A+ (15 min, kWh)",
           "A_MINUS_15MIN": "Oddana delovna energija, A- (15 min, kWh)",
@@ -232,13 +232,17 @@
     "sink": {
       "options": {
         "statistics": "Statistika",
-        "influxdb": "InfluxDB"
+        "influxdb": "InfluxDB",
+        "raw": "Surovi odčitki (lokalna baza)"
       }
     }
   },
   "exceptions": {
     "store_too_new": {
       "message": "{name} je shranila novejša različica integracije (različica {version}): znova namestite to različico ali obnovite varnostno kopijo."
+    },
+    "database_closed": {
+      "message": "Baza {name} je zaprta: integracija je zaustavljena ali se ponovno nalaga."
     }
   },
   "issues": {
@@ -291,6 +295,10 @@
           "not_configured": "Ta vnos ne uporablja več InfluxDB; ni kaj popraviti."
         }
       }
+    },
+    "backfill_stopped": {
+      "title": "Zgodovinsko polnjenje za {name} se je ustavilo pri {date}",
+      "description": "Odčitki od {date} naprej niso bili ponovno uvoženi ali pa so bili le nekateri. Razlog je v dnevniku Home Assistanta. Za nadaljevanje odprite nastavitve integracije, izberite **Zgodovinsko polnjenje** in vnesite {date}."
     }
   }
 }

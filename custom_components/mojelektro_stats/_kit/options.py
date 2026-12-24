@@ -3,7 +3,7 @@ OptionsFlowWithReload reloads the entry when the options change, and each form s
 current values.
 
     class PantryOptionsFlow(OptionsFlowMenu):
-        STEPS = {"shelves": SHELVES_SCHEMA, "alerts": ALERTS_SCHEMA}
+        STEPS: ClassVar[Mapping[str, Any]] = {"shelves": SHELVES_SCHEMA, "alerts": ALERTS_SCHEMA}
 
     # in the config flow:
     @staticmethod

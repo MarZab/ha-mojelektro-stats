@@ -70,7 +70,10 @@ The kit's tasks are in `tools/kit/`, this repository's own in `tools/tasks/` (`m
 5. **All new code has tests.** Lib → `tests/lib/`; integration → `tests/ha/`.
 6. **No live API calls in CI.** VCR cassettes or mocks only.
 7. **Version truth:** `custom_components/mojelektro_stats/lib/mojelektro_api/__about__.py` + matching `manifest.json` `"version"`. `mise run release` writes both (`[tool.kit.release] stamp` in `pyproject.toml`).
-8. **Reading-type catalog** is hardcoded in `lib/mojelektro_api/reading_types.py`. Regenerate with `mise run regen-reading-types`.
+8. **Versions follow Home Assistant:** `2026.12.3` is the first release built and tested with Home Assistant 2026.12.3, `2026.12.3.1` the next one before the move to a newer one. The oldest supported version is `hacs.json`'s.
+9. **One branch per release,** `release-<version>`, merged into `main` with a merge commit: never fast-forward, squash or rebase. `main` gets nothing between releases. See [`git-and-release.md`](docs/ai-rules/git-and-release.md).
+10. **Closed tickets are removed** from the backlog (it is in the parent repository); what still matters goes into the code or these docs first.
+11. **Reading-type catalog** is hardcoded in `lib/mojelektro_api/reading_types.py`. Regenerate with `mise run regen-reading-types`.
 
 ## What not to do without checking with the human
 

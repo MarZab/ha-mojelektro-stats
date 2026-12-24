@@ -4,7 +4,8 @@ Usage: ha_upgrade.py <version> [--min <version>] [copier update arguments, e.g. 
        ha_upgrade.py <version> --trial
 
 <version> is a release, or `stable` / `beta` for the newest one (beta: a beta when one is newer),
-or `minimum` for hacs.json's homeassistant (the oldest release the integration claims to support).
+or `minimum` for the oldest release the integration claims to support (hacs.json's homeassistant;
+without a hacs.json, min_ha_version in .copier-answers.yml).
 
 Checks pytest-homeassistant <version> is published, reads the home-assistant-frontend that
 release's frontend integration requires, and runs `mise run kit:update` with ha_version
@@ -70,7 +71,8 @@ def set_pins(pins: dict[str, str]) -> None:
     pyproject = Path("pyproject.toml")
     text = pyproject.read_text()
     for name, version in pins.items():
-        text = re.sub(rf'"{re.escape(name)}==[^"]*"', f'"{name}=={version}"', text)
+        # with its extras, if any: "pytest-homeassistant[bluetooth]==..."
+        text = re.sub(rf'"({re.escape(name)}(?:\[[^\]]*\])?)==[^"]*"', rf'"\g<1>=={version}"', text)
     pyproject.write_text(text)
 
 
@@ -97,7 +99,7 @@ def relax_pins(keep: set[str]) -> list[str]:
         return f'"{name}"'
 
     start = text.find("test = [")
-    end = text.find("]", start)
+    end = text.find("\n]", start)  # not the "]" of an extra
     if start < 0:
         return relaxed
     group = re.sub(r'"([A-Za-z0-9_.\-]+)==[^"]*"', relax, text[start:end])
@@ -107,15 +109,27 @@ def relax_pins(keep: set[str]) -> list[str]:
 
 def tested() -> str | None:
     """The pytest-homeassistant version pyproject.toml pins (the release the tests run on)."""
-    found = re.search(r'"pytest-homeassistant==([^"]+)"', Path("pyproject.toml").read_text())
+    found = re.search(
+        r'"pytest-homeassistant(?:\[[^\]]*\])?==([^"]+)"', Path("pyproject.toml").read_text()
+    )
     return found.group(1) if found else None
 
 
 def hacs_minimum() -> str:
+    """The oldest Home Assistant supported: hacs.json's `homeassistant`, or without a hacs.json
+    (no HACS step, no GitHub CI) the min_ha_version answer in .copier-answers.yml."""
     hacs = Path("hacs.json")
     minimum = json.loads(hacs.read_text()).get("homeassistant") if hacs.is_file() else None
+    if not minimum and Path(".copier-answers.yml").is_file():
+        found = re.search(
+            r"^min_ha_version:\s*['\"]?([^'\"\s]+)", Path(".copier-answers.yml").read_text(), re.M
+        )
+        minimum = found.group(1) if found else None
     if not minimum:
-        raise SystemExit("hacs.json has no homeassistant minimum")
+        raise SystemExit(
+            "no oldest Home Assistant: neither hacs.json (homeassistant) nor "
+            ".copier-answers.yml (min_ha_version) names one"
+        )
     return str(minimum)
 
 
@@ -162,6 +176,36 @@ def set_hacs_minimum(minimum: str) -> None:
         hacs.write_text(text)
 
 
+def conflicted() -> list[str]:
+    """The files copier could not merge: git has them as unmerged, or (--conflict rej) there is
+    a .rej file."""
+    found: list[str] = []
+    for args in (
+        ["diff", "--name-only", "--diff-filter=U"],
+        ["ls-files", "--others", "--exclude-standard", "--", "*.rej"],
+    ):
+        done = subprocess.run(["git", *args], capture_output=True, text=True, check=True)
+        found += done.stdout.splitlines()
+    return found
+
+
+def kit_version(answers: str) -> list[str]:
+    """Which kit the update goes to: the newest release, which is copier's own choice. But a
+    component on kit commits after that release (v1.2-3-gabc1234) stays on them: copier refuses
+    to go back."""
+    import kit_status  # next to this file
+
+    found = re.search(r"^_commit:\s*['\"]?(\S+-\d+-g[0-9a-f]+)['\"]?\s*$", answers, re.M)
+    after = kit_status.AFTER.match(found.group(1)) if found else None
+    if not found or not after or not kit_status.TAG.match(after["tag"]):
+        return []
+    src = re.search(r"^_src_path:\s*(.+?)\s*$", answers, re.M)
+    newest = kit_status.newest_tag(src.group(1).strip("'\"")) if src else None
+    if newest and kit_status.version(newest) > kit_status.version(after["tag"]):
+        return []
+    return ["--vcs-ref", found.group(1)]
+
+
 def main(argv: list[str]) -> int:
     if not argv or argv[0].startswith("-"):
         print(__doc__, file=sys.stderr)
@@ -182,14 +226,28 @@ def main(argv: list[str]) -> int:
     panel = "panel: true" in answers or "\n- cards" in answers  # the frontend build
     if "--trial" in rest:
         return trial(version, panel)
+    rest = [arg for arg in rest if arg != "--defaults"]  # given below: copier takes it once
     data = ["--data", f"ha_version={version}"]
     if panel:
         data += ["--data", f"frontend_version={frontend_of(version)}"]
     if minimum:
         data += ["--data", f"min_ha_version={minimum}"]
-    subprocess.run(["mise", "run", "kit:update", "--", "--defaults", *data, *rest], check=True)
+    if "--vcs-ref" not in rest and not any(a.startswith("--vcs-ref=") for a in rest):
+        rest = [*rest, *kit_version(answers)]
+    done = subprocess.run(
+        ["mise", "run", "kit:update", "--", "--defaults", *data, *rest], check=False
+    )
+    if done.returncode:
+        return done.returncode
     if minimum:
         set_hacs_minimum(minimum)
+    if conflicts := conflicted():
+        print(
+            f"the update left conflicts in {', '.join(conflicts)}: solve them, run `uv lock`, "
+            "then mise run check",
+            file=sys.stderr,
+        )
+        return 1
     lock = subprocess.run(["uv", "lock"], check=False)
     if lock.returncode:
         print("uv lock failed: a pin in pyproject.toml conflicts with that Home Assistant")

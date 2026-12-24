@@ -1,0 +1,19 @@
+# From ha-integration-kit: `mise run kit:update` rewrites this file.
+#
+# Dependabot ([ci.github] steps has "dependabot" in kit.toml): security updates only. The kit pins the
+# dependencies (uv.lock, package.json, the actions in the workflows) and kit:update moves them,
+# so version updates are off (open-pull-requests-limit: 0). A security update still opens a pull
+# request. Turn on Dependabot alerts and security updates in the repository's settings
+# (Security), or nothing runs.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0

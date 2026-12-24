@@ -84,16 +84,24 @@ def main() -> int:
     else:
         print(newest_line(current, newest))
     changed = kitlock.edited(root, lock, have)
-    if changed:
-        print("edited here (change them in the kit instead):")
-        print("\n".join(f"  {name}" for name in changed))
-    else:
+    missing = [name for name in changed if name.endswith(" (missing)")]
+    edits = [name for name in changed if name not in missing]
+    if edits:
+        # as tests/kit/test_kit.py: an edit warns (a kit change tried here first)
+        print("warning: edited here (make the change in the kit; an update keeps the edit):")
+        print("\n".join(f"  {name}" for name in edits))
+    if missing:
+        print(
+            "missing (the kit test fails; restore them from git: git checkout <commit> -- <file>):"
+        )
+        print("\n".join(f"  {name}" for name in missing))
+    if not changed:
         print("kit files unchanged")
     extra = kitlock.added(root, lock, have)
     if extra:
         print("added to the kit's folders (move them out, e.g. to tools/):")
         print("\n".join(f"  {name}" for name in extra))
-    return 1 if changed or extra else 0
+    return 1 if missing or extra else 0
 
 
 if __name__ == "__main__":

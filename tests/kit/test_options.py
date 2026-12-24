@@ -54,6 +54,21 @@ class OneStepFlow(kit.OptionsFlowMenu):  # type: ignore[misc,name-defined]
     STEPS: ClassVar[Mapping[str, Any]] = {"first": FIRST}
 
 
+class OwnSchemaFlow(kit.OptionsFlowMenu):  # type: ignore[misc,name-defined]
+    """Its form comes from schema() (the integration's state), not from STEPS."""
+
+    STEPS: ClassVar[Mapping[str, Any]] = {"first": None}
+
+    def schema(self, step_id: str) -> Any:
+        return probatio.Schema(
+            {
+                probatio.Required("colour", default="red"): SelectSelector(
+                    SelectSelectorConfig(options=["red", "teal"])
+                )
+            }
+        )
+
+
 @pytest.fixture
 def flow_translations(flow_translations: dict[str, Any]) -> dict[str, Any]:
     step = {"data": {"colour": "Colour"}}
@@ -94,6 +109,12 @@ def _use(flow: type) -> Iterator[MagicMock]:
 
 
 @pytest.fixture
+def entry_options() -> dict[str, Any]:
+    """These tests start without options, whatever tests/conftest.py gives the entry."""
+    return {}
+
+
+@pytest.fixture
 def menu(config_entry: MockConfigEntry) -> Iterator[MagicMock]:
     yield from _use(MenuFlow)
 
@@ -101,6 +122,11 @@ def menu(config_entry: MockConfigEntry) -> Iterator[MagicMock]:
 @pytest.fixture
 def own_step(config_entry: MockConfigEntry) -> Iterator[MagicMock]:
     yield from _use(OwnStepFlow)
+
+
+@pytest.fixture
+def own_schema(config_entry: MockConfigEntry) -> Iterator[MagicMock]:
+    yield from _use(OwnSchemaFlow)
 
 
 @pytest.fixture
@@ -172,6 +198,20 @@ async def test_one_step_shows_its_form_and_saves(
         result = await flows.async_configure(result["flow_id"], {"colour": "blue"})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert config_entry.options == {"colour": "blue"}
+
+
+async def test_an_overridden_schema_is_the_form_shown_and_saved(
+    hass: HomeAssistant, config_entry: MockConfigEntry, own_schema: MagicMock
+) -> None:
+    flows = hass.config_entries.options
+    result = await flows.async_init(config_entry.entry_id)
+    assert (result["type"], result["step_id"]) == (FlowResultType.FORM, "first")
+    [field] = result["data_schema"].schema
+    assert result["data_schema"].schema[field].config["options"] == ["red", "teal"]
+    with patch.object(hass.config_entries, "async_schedule_reload"):
+        result = await flows.async_configure(result["flow_id"], {"colour": "teal"})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert config_entry.options == {"colour": "teal"}
 
 
 async def test_a_step_of_its_own_is_in_the_menu_and_goes_back_to_it(

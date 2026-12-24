@@ -1,6 +1,7 @@
 """Diagnostics (the integration's page > Download diagnostics), for bug reports: the entry with
 the API token, the meters' identifiers and names and the InfluxDB credentials redacted, and how
-far each meter has synced (_kit/diagnostics.py). Never the readings themselves."""
+far each meter has synced and the size of the raw readings' file (_kit/diagnostics.py). Never
+the readings themselves."""
 
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ from custom_components.mojelektro_stats.coordinator import MojElektroDataUpdateC
 TO_REDACT = {CONF_TOKEN, CONF_IDENTIFIKATOR, CONF_NAZIV}
 
 
-def _data(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any] | None:
+async def _data(entry: ConfigEntry) -> dict[str, Any] | None:
     if entry.state is not ConfigEntryState.LOADED:
         return None
     coordinator: MojElektroDataUpdateCoordinator = entry.runtime_data
@@ -30,10 +31,11 @@ def _data(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any] | None:
         "usage_points": len(coordinator.usage_points),
         "synced_until": sorted(day.isoformat() for day in coordinator.last_synced_end.values()),
         "last_update_success": coordinator.last_update_success,
+        "raw_readings": await coordinator.raw.async_info(),
     }
 
 
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> dict[str, Any]:
-    return entry_diagnostics(hass, entry, to_redact=TO_REDACT, data=_data(hass, entry))
+    return entry_diagnostics(hass, entry, to_redact=TO_REDACT, data=await _data(entry))

@@ -3,9 +3,9 @@ from __future__ import annotations
 from typing import Final
 
 DOMAIN: Final = "mojelektro_stats"
-# No HA entity platforms — data flows directly to long-term statistics and/or
-# InfluxDB. Sensor entities were dropped: their state-change history can't be
-# backdated, which made them misleading for delayed meter data.
+# No HA entity platforms — data flows directly to long-term statistics, InfluxDB
+# and/or the raw readings' database. Sensor entities were dropped: their state-change
+# history can't be backdated, which made them misleading for delayed meter data.
 PLATFORMS: Final[list[str]] = []
 
 CONF_TOKEN: Final = "api_token"
@@ -48,7 +48,8 @@ SERVER_TEST: Final = "test"
 # chooses any combination of:
 SINK_STATISTICS: Final = "statistics"
 SINK_INFLUXDB: Final = "influxdb"
-SINK_OPTIONS: Final = (SINK_STATISTICS, SINK_INFLUXDB)
+SINK_RAW: Final = "raw"
+SINK_OPTIONS: Final = (SINK_STATISTICS, SINK_INFLUXDB, SINK_RAW)
 
 DEFAULT_BACKFILL_DAYS: Final = 7
 # Daily sync runs by default at this local time ("HH:MM:SS"); configurable
@@ -56,6 +57,8 @@ DEFAULT_BACKFILL_DAYS: Final = 7
 DEFAULT_SYNC_ENABLED: Final = True
 DEFAULT_SYNC_TIME: Final = "06:00:00"
 SYNC_CUTOFF_HOURS: Final = 4
+# Every sync reads this many days again: Moj Elektro publishes some days late and corrects others.
+REREAD_DAYS: Final = 7
 # The Moj Elektro API caps a single /meter-readings request at a 35-day
 # window. The coordinator chunks larger windows into successive requests.
 MAX_FETCH_WINDOW_DAYS: Final = 35
