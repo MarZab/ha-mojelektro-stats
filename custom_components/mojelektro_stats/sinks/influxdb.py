@@ -19,9 +19,10 @@ entry's options, not its connection).
 
 from __future__ import annotations
 
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 import logging
 from typing import Final, cast
+from zoneinfo import ZoneInfo
 
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.util import dt as dt_util
@@ -36,6 +37,7 @@ from mojelektro_api import IntervalReading, ReadingTypeInfo
 
 _LOGGER: Final = logging.getLogger(__name__)
 _MEASUREMENT: Final = "mojelektro"
+_METER_TZ: Final = ZoneInfo("Europe/Ljubljana")
 
 
 class InfluxDBAuthError(Exception):
@@ -335,11 +337,12 @@ class InfluxDBSink:
 
 
 def _window_to_datetimes(window: tuple[date, date]) -> tuple[datetime, datetime]:
-    start, stop = window
-    return (
-        datetime.combine(start, time.min, tzinfo=dt_util.UTC),
-        datetime.combine(stop, time.min, tzinfo=dt_util.UTC),
+    """The window's Slovenian days. Points are stamped at the end of their slot, so the one at
+    the first midnight belongs to the day before the window and stays."""
+    start, stop = (
+        datetime.combine(day, time.min, tzinfo=_METER_TZ).astimezone(dt_util.UTC) for day in window
     )
+    return start + timedelta(seconds=1), stop
 
 
 def _escape_predicate_string(value: str) -> str:

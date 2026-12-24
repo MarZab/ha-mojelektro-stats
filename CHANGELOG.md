@@ -2,6 +2,20 @@
 
 All notable changes to the Moj Elektro Stats integration. Versions follow [SemVer](https://semver.org); pre-releases (`X.Y.ZbN`, `X.Y.ZrcN`) go to the HACS beta channel.
 
+## Unreleased
+
+### Fixed
+
+- **Days that Moj Elektro published late were never imported.** The daily sync moved on even when the previous day was not there yet, so that day stayed empty until a manual backfill. Every sync now reads the last 7 days again, which also picks up readings Moj Elektro corrects afterwards.
+- **A backfill that failed part way could leave a negative step in the 15-minute energy statistics.** It now stops at the first period it cannot fetch, keeps everything after it as it was, and keeps the totals continuous. A repair in Settings names the day to continue from.
+- **A backfill interrupted by a restart could lose up to a month of statistics.** Stored hours are now replaced instead of deleted first, and the same repair names the day to continue from.
+- **A busy or broken Moj Elektro (HTTP 429 and 5xx) ended a backfill without a word** and was logged by the daily sync as an unexpected error. Both now handle it like any other failed request: the sync tries again later, the backfill stops with the repair above.
+- A backfill clears whole Slovenian days before importing them again; the range was in UTC, one or two hours off.
+
+### Recommended after upgrading
+
+If days are missing in your statistics, run **Configure → Backfill from a date** once with the first missing day. The sync only looks back 7 days.
+
 ## 1.3.0
 
 ### Fixed

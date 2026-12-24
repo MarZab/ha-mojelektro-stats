@@ -291,6 +291,10 @@
           "not_configured": "This entry no longer uses InfluxDB; nothing to fix."
         }
       }
+    },
+    "backfill_stopped": {
+      "title": "The backfill of {name} stopped at {date}",
+      "description": "The readings from {date} on were not imported again, or only some of them. The Home Assistant log has the reason. To finish, open the integration's **Configure**, choose **Backfill from a date** and enter {date}."
     }
   }
 }

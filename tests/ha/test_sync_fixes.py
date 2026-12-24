@@ -146,13 +146,13 @@ async def test_a_restart_syncs_from_the_saved_position(
         "version": 1,
         "minor_version": 1,
         "key": sync_store_key(entry.entry_id),
-        "data": {"last_synced_end": {GSRN: "2026-12-02"}},
+        "data": {"last_synced_end": {GSRN: "2026-11-20"}},
     }
 
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    assert _starts(client) == [date(2026, 12, 2)]  # not 7 days back
+    assert _starts(client) == [date(2026, 11, 20)]  # not just the last 7 days
     coordinator: MojElektroDataUpdateCoordinator = entry.runtime_data
     await flush_store(coordinator._store)  # type: ignore[arg-type]
     saved = hass_storage[sync_store_key(entry.entry_id)]["data"]

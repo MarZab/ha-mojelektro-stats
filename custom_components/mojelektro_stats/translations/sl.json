@@ -291,6 +291,10 @@
           "not_configured": "Ta vnos ne uporablja več InfluxDB; ni kaj popraviti."
         }
       }
+    },
+    "backfill_stopped": {
+      "title": "Zgodovinsko polnjenje za {name} se je ustavilo pri {date}",
+      "description": "Odčitki od {date} naprej niso bili ponovno uvoženi ali pa so bili le nekateri. Razlog je v dnevniku Home Assistanta. Za nadaljevanje odprite nastavitve integracije, izberite **Zgodovinsko polnjenje** in vnesite {date}."
     }
   }
 }

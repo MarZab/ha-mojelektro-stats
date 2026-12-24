@@ -56,6 +56,8 @@ DEFAULT_BACKFILL_DAYS: Final = 7
 DEFAULT_SYNC_ENABLED: Final = True
 DEFAULT_SYNC_TIME: Final = "06:00:00"
 SYNC_CUTOFF_HOURS: Final = 4
+# Every sync reads this many days again: Moj Elektro publishes some days late and corrects others.
+REREAD_DAYS: Final = 7
 # The Moj Elektro API caps a single /meter-readings request at a 35-day
 # window. The coordinator chunks larger windows into successive requests.
 MAX_FETCH_WINDOW_DAYS: Final = 35

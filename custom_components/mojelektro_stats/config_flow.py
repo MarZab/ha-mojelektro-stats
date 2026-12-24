@@ -645,7 +645,10 @@ class MojElektroOptionsFlow(_FlowStepsMixin, OptionsFlowMenu):
             start = _parse_date(user_input[CONF_BACKFILL_FROM])
             entry = self.config_entry
             if start is not None and entry.state is config_entries.ConfigEntryState.LOADED:
-                self.hass.async_create_task(entry.runtime_data.async_backfill_from(start))
+                # A background task: cancelled as Home Assistant stops, in time to save the repair.
+                self.hass.async_create_background_task(
+                    entry.runtime_data.async_backfill_from(start), f"{DOMAIN} backfill"
+                )
             return await self.async_step_init()
         return self.async_show_form(
             step_id="backfill",
