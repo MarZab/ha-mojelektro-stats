@@ -1,5 +1,5 @@
 # Answers to ha-integration-kit; `mise run kit:update` reads them. Do not edit by hand.
-_commit: v2026.12.2.2
+_commit: v2026.12.3.1
 _src_path: gh:MarZab/ha-integration-kit
 ci_checks:
 - check
@@ -24,7 +24,7 @@ features:
 - database
 - connection
 - dev
-ha_version: 2026.12.0
+ha_version: 2026.12.3
 integration_type: service
 iot_class: cloud_polling
 license: MIT

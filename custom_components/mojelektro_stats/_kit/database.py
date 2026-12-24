@@ -3,8 +3,10 @@
 Every call runs in the executor. Writes go one at a time under one lock, which a Home Assistant
 backup holds while it copies the file (see backup.py), so a backup never sees half a write.
 Reads never run during a write: a write waits for the reads already running, and reads that
-come while it runs wait for it, so a read never sees a transaction that is later rolled back
-(the store shares one connection between the executor's threads).
+come while it runs wait for it, so a read never sees a transaction that is later rolled back.
+Reads do not run together either: the store shares one connection between the executor's threads,
+and threads that run the same SQL on one connection get each other's rows (Python's sqlite3 keeps
+one statement for both). So keep slow work beside the database out of `run`.
 Closing waits for the calls still running (a read started by an entity's refresh) and refuses
 new ones, so nothing touches the file after it is closed.
 
@@ -101,6 +103,7 @@ class DatabaseAccess:
         self.name = name
         self.path = path or name  # shown in disk errors
         self._lock = asyncio.Lock()
+        self._turn = asyncio.Lock()  # held while a call runs in its thread, see _alone
         self._held = False  # by a backup
         self._closed = False
         self._writer: asyncio.Task[Any] | None = None  # the task in writing()
@@ -122,9 +125,23 @@ class DatabaseAccess:
         """A backup holds the writes."""
         return self._held
 
+    async def _alone[T](self, func: Callable[..., T], *args: Any) -> T:
+        """`func(*args)` in the executor when no other call runs. Calls wait here, in the event
+        loop, so they do not fill Home Assistant's executor threads. The turn ends with the
+        thread, not with the caller: a cancelled caller's call still runs to its end."""
+        await self._turn.acquire()
+        try:
+            job = self.hass.async_add_executor_job(func, *args)
+        except BaseException:
+            self._turn.release()
+            raise
+        job.add_done_callback(lambda _: self._turn.release())
+        return await asyncio.shield(job)
+
     async def run[T](self, func: Callable[..., T], *args: Any) -> T:
-        """`func(*args)` in the executor (a read, or work beside the database); DatabaseClosed
-        once closing has started, except inside a write that was already under way."""
+        """`func(*args)` in the executor, one call at a time (a read, or a step of writing());
+        DatabaseClosed once closing has started, except inside a write that was already under
+        way."""
         writer = self._writer is not None and asyncio.current_task() is self._writer
         if self._closed and not writer:
             raise DatabaseClosed(self.name)
@@ -138,7 +155,7 @@ class DatabaseAccess:
         self._running += 1
         self._idle.clear()
         try:
-            return await self.hass.async_add_executor_job(func, *args)
+            return await self._alone(func, *args)
         except (OSError, sqlite3.Error) as err:
             if (translated := disk_error(err, self.path, writing=writer)) is None:
                 raise
@@ -217,4 +234,4 @@ class DatabaseAccess:
         async with self._lock:
             await self._idle.wait()
             if func is not None:
-                await self.hass.async_add_executor_job(func, *args)
+                await self._alone(func, *args)

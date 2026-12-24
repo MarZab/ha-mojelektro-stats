@@ -119,7 +119,7 @@ More: https://marzab.github.io/ha-integration-kit/ownership/
 
 ## A database
 
-- `_kit/database.py` (`DatabaseAccess`: executor, one write at a time), `sqlite.py`
+- `_kit/database.py` (`DatabaseAccess`: executor, one call at a time), `sqlite.py`
   (`open_database`: versions, upgrades), `rows.py` (tables as Python), `backup.py` (writes wait during a backup).
 - The file is `hass.config.path(DOMAIN, "<name>.db")`, also listed in `kept` of `remove.py`.
 - A new component has `database.py` (one example table, the store, `database_path`), `backup.py`,
@@ -128,7 +128,8 @@ More: https://marzab.github.io/ha-integration-kit/ownership/
   `async_pre_backup, async_post_backup = hold_writes_during_backup(DOMAIN, lambda e:
   e.runtime_data.access)`.
 - Every database call goes through `DatabaseAccess.run` (reads) or `.write`, never in the event
-  loop.
+  loop. Never use the connection around it, such as with `hass.async_add_executor_job`: two threads
+  on one connection get each other's rows. Slow work beside the database does not go into `run`.
 - The connection is autocommit: a write of several statements runs `BEGIN`/`COMMIT` in one call.
   `writing()` holds the write lock across several `run` calls; it opens no transaction.
 - Bump the schema version for every change older code would misread (a changed or added column);

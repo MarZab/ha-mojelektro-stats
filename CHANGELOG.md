@@ -16,6 +16,10 @@ All notable changes to the Moj Elektro Stats integration. Versions follow [SemVe
 - **A busy or broken Moj Elektro (HTTP 429 and 5xx) ended a backfill without a word** and was logged by the daily sync as an unexpected error. Both now handle it like any other failed request: the sync tries again later, the backfill stops with the repair above.
 - A backfill clears whole Slovenian days before importing them again; the range was in UTC, one or two hours off.
 
+### Changed
+
+- **Home Assistant 2026.12.3.** The tests and the dev Home Assistant move to 2026.12.3 ([ha-integration-kit](https://marzab.github.io/ha-integration-kit/) v2026.12.3.1); the integration still supports 2026.12.0 and up.
+
 ### Recommended after upgrading
 
 If days are missing in your statistics, run **Configure → Backfill from a date** once with the first missing day. The sync only looks back 7 days.

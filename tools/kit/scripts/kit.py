@@ -159,6 +159,14 @@ def clean(args: list[str]) -> int:
     return 0
 
 
+def python_runs(python: Path) -> bool:
+    """Whether this Python starts: not when its link is dead, or it is another system's."""
+    try:
+        return subprocess.run([python, "-c", ""], capture_output=True, check=False).returncode == 0
+    except OSError:
+        return False
+
+
 @task("hassfest")
 def hassfest(args: list[str]) -> int:
     """hassfest of the latest Home Assistant on PyPI (as CI: the manifest may use keys newer than
@@ -186,8 +194,9 @@ def hassfest(args: list[str]) -> int:
         )
         partial.rename(core)
     python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-    if not (venv / ".complete").is_file():
-        # .complete marks a finished install: a failed one is made again on the next run
+    if not (venv / ".complete").is_file() or not python_runs(python):
+        # .complete marks a finished install: a failed one is made again on the next run, and so
+        # is one whose python is another machine's (a folder shared by a Mac and a sandbox)
         shutil.rmtree(venv, ignore_errors=True)
         run("uv", "venv", "--quiet", "--python", "3.14", venv)
         packages = [f"homeassistant=={version}", "infrared_protocols", "pipdeptree", "tqdm"]
@@ -696,6 +705,7 @@ def _kit_update(args: list[str]) -> int:
     old_lock = Path(".kit-lock.json").read_text() if Path(".kit-lock.json").is_file() else ""
     package = Path("package.json")
     old_package = package.read_bytes() if package.is_file() else None
+    old_pyproject = Path("pyproject.toml").read_bytes()
     # Without a terminal copier cannot ask: a question that is new to this component (a feature
     # just added brings its own, such as frontend_version) takes its default.
     quiet = [] if sys.stdin.isatty() or "--defaults" in args else ["--defaults"]
@@ -718,6 +728,7 @@ def _kit_update(args: list[str]) -> int:
                 "package-lock.json) and commit package-lock.json",
                 file=sys.stderr,
             )
+    renew_uv_lock(old_pyproject)
     if chosen is not None and features and chosen != features[0]:
         # kit.toml (the component's own, copier leaves it) lists what the component now has
         text = Path("kit.toml").read_text(encoding="utf-8")
@@ -759,6 +770,19 @@ def _kit_update(args: list[str]) -> int:
     print()
     run("git", "status", "--short")
     return 0
+
+
+def renew_uv_lock(old_pyproject: bytes) -> None:
+    """The kit's pins are in pyproject.toml: when an update changed them, uv.lock follows. What
+    stops it (a conflict in the pins or the file, no network) is the component's to solve."""
+    if not Path("uv.lock").is_file() or Path("pyproject.toml").read_bytes() == old_pyproject:
+        return
+    if subprocess.run(["uv", "lock", "--quiet"], check=False).returncode:
+        print(
+            "warning: uv.lock is not renewed (uv's reason is above): solve it, then run "
+            "`uv lock` and commit uv.lock",
+            file=sys.stderr,
+        )
 
 
 def _copier_checks_features(copier: list[str]) -> None:

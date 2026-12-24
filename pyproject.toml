@@ -20,7 +20,8 @@ dev = [
 test = [
   # Home Assistant's own test package: it pins homeassistant (and pytest) to the version the
   # tests run on; the dev HA runs the same.
-  "pytest-homeassistant==2026.12.0",
+  # Its bluetooth extra pins habluetooth, which its fixtures patch; without it uv takes the newest.
+  "pytest-homeassistant[bluetooth]==2026.12.3",
   "pytest-cov",  # mise run check's coverage
   "pytest-timeout",  # a hung test fails instead of blocking CI
   # Type checks need Home Assistant installed.

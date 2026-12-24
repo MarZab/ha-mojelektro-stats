@@ -12,6 +12,7 @@ from pathlib import Path
 import sqlite3
 import threading
 from types import ModuleType
+from unittest.mock import patch
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
@@ -59,6 +60,68 @@ async def test_close_waits_for_a_running_read_then_refuses(hass: HomeAssistant) 
     assert db.closed
     with pytest.raises(_kit("database").DatabaseClosed):
         await db.run(gate, "late")
+
+
+async def test_reads_at_the_same_time_get_their_own_rows(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
+    """Threads that run the same SQL on one connection would get each other's rows."""
+    db = _kit("database").DatabaseAccess(hass)
+    conn = await db.run(
+        _kit("sqlite").open_database,
+        tmp_path / "kit.db",
+        1,
+        "CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY, name TEXT);",
+    )
+    await db.write(conn.executemany, "INSERT INTO t VALUES (?, ?)", [(n, f"{n}") for n in range(8)])
+
+    def read(n: int) -> list[tuple[int, str]]:
+        return conn.execute("SELECT id, name FROM t WHERE id = ?", (n,)).fetchall()
+
+    async def often(n: int) -> list[list[tuple[int, str]]]:
+        return [await db.run(read, n) for _ in range(100)]
+
+    found = await asyncio.gather(*(often(n) for n in range(8)))
+    await db.close(conn.close)
+    assert found == [[[(n, f"{n}")]] * 100 for n in range(8)]
+
+
+@pytest.mark.parametrize("next_call", ["write", "close"])
+async def test_a_cancelled_read_still_goes_first(hass: HomeAssistant, next_call: str) -> None:
+    """Its thread runs on when its caller is gone; nothing may touch the connection meanwhile."""
+    db = _kit("database").DatabaseAccess(hass)
+    gate = Gate()
+    read = hass.async_create_task(db.run(gate, "read"))
+    await _started(hass, gate)
+    read.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await read
+    after = hass.async_create_task(getattr(db, next_call)(gate.calls.append, next_call))
+    await asyncio.sleep(0.05)
+    assert gate.calls == []
+    gate.go.set()
+    await after
+    assert gate.calls == ["read", next_call]
+
+
+async def test_waiting_calls_take_no_executor_thread(hass: HomeAssistant) -> None:
+    """Home Assistant's integrations share its executor: a slow query must not fill it."""
+    db = _kit("database").DatabaseAccess(hass)
+    gate = Gate()
+    done: list[int] = []
+    slow = hass.async_create_task(db.run(gate, "slow"))
+    await _started(hass, gate)
+    with patch.object(
+        hass, "async_add_executor_job", wraps=hass.async_add_executor_job
+    ) as executor:
+        waiting = [hass.async_create_task(db.run(done.append, n)) for n in range(5)]
+        await asyncio.sleep(0.05)
+        submitted = executor.call_count
+        waiting[0].cancel()  # not started yet: it never runs
+        gate.go.set()
+        await asyncio.gather(slow, *waiting, return_exceptions=True)
+    assert submitted == 0
+    assert done == [1, 2, 3, 4]
 
 
 async def test_a_backup_holds_writes_until_released(hass: HomeAssistant) -> None:
