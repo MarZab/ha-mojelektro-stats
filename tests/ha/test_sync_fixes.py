@@ -342,7 +342,7 @@ async def test_a_version_1_entry_is_migrated(
     entry = _entry(hass, version=1, routing=routing)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    assert entry.version == 3
+    assert entry.version == 4
     assert entry.data[CONF_USAGE_POINTS] == [METER]
     assert entry.options[CONF_ROUTING] == migrated
     assert entry.state is ConfigEntryState.LOADED
@@ -357,7 +357,7 @@ async def test_a_version_2_entry_moves_its_settings_to_the_options(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.version == 3
+    assert entry.version == 4
     assert entry.data == {
         CONF_TOKEN: "old-token",
         CONF_SERVER: SERVER_TEST,
@@ -440,7 +440,7 @@ async def test_an_entry_gets_its_meter_as_its_unique_id(
     assert (entry.minor_version, entry.unique_id) == (1, None)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    assert (entry.minor_version, entry.unique_id) == (2, None if taken else GSRN)
+    assert (entry.version, entry.unique_id) == (4, None if taken else GSRN)
 
 
 # A rejected InfluxDB token is not the account's (Moj Elektro) token: it lives in the entry's

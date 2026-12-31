@@ -173,7 +173,7 @@ async def test_full_flow_routing_is_list_of_sinks(
     assert result["title"] == "Some Place 12, Ljubljana"
     entry = result["result"]
     assert (entry.version, entry.data) == (
-        3,
+        4,
         {
             CONF_TOKEN: "tok",
             CONF_SERVER: SERVER_TEST,

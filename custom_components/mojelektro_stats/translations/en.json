@@ -243,6 +243,12 @@
     },
     "database_closed": {
       "message": "{name} is closed: the integration was unloaded or is reloading."
+    },
+    "files_in_two_places": {
+      "message": "Moj Elektro Stats has files in {old} and in {new}, and cannot tell which are the current ones. Nothing was changed. Move one of the two folders somewhere else, then reload the integration."
+    },
+    "files_not_moved": {
+      "message": "Moj Elektro Stats's files could not be moved from {old} to {new}: {error}. They are where they were. Solve the problem, then reload the integration."
     }
   },
   "issues": {

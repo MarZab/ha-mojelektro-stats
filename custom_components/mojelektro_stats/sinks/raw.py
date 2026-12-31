@@ -1,5 +1,5 @@
 """RawSink: every reading as Moj Elektro sent it, in the integration's own database
-`/config/mojelektro_stats/readings.db` (SQLite, shared by all meters).
+`/config/.storage/mojelektro_stats/readings.db` (SQLite, shared by all meters).
 
 One row per meter, reading type and time: the value and the quality flags, at the API's own
 timestamp (15-minute readings are stamped at the end of their slot). A reading fetched again
@@ -29,7 +29,7 @@ from custom_components.mojelektro_stats import (
 from custom_components.mojelektro_stats._kit.database import DatabaseAccess
 from custom_components.mojelektro_stats._kit.rows import Table, json, real, schema, text, time
 from custom_components.mojelektro_stats._kit.sqlite import database_info, open_database
-from custom_components.mojelektro_stats.const import DOMAIN
+from custom_components.mojelektro_stats.const import DB_FILE, DB_FOLDER
 from mojelektro_api import IntervalReading, ReadingTypeInfo
 
 _LOGGER: Final = logging.getLogger(__name__)
@@ -51,7 +51,7 @@ _OPENING: Final = threading.Lock()
 
 
 def database_path(hass: HomeAssistant) -> Path:
-    return Path(hass.config.path(DOMAIN, "readings.db"))
+    return Path(hass.config.path(DB_FOLDER, DB_FILE))
 
 
 class RawDatabase:

@@ -3,6 +3,10 @@ from __future__ import annotations
 from typing import Final
 
 DOMAIN: Final = "mojelektro_stats"
+# The raw readings' database, shared by the meters
+DB_FOLDER = ".storage/mojelektro_stats"
+DB_FILE = "readings.db"
+OLD_FOLDER = "mojelektro_stats"  # until 2026.12.3; moving.py moves it
 # No HA entity platforms — data flows directly to long-term statistics, InfluxDB
 # and/or the raw readings' database. Sensor entities were dropped: their state-change
 # history can't be backdated, which made them misleading for delayed meter data.

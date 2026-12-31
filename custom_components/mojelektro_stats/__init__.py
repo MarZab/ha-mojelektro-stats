@@ -49,6 +49,7 @@ from custom_components.mojelektro_stats.coordinator import (
     backfill_issue_id,
 )
 from custom_components.mojelektro_stats.dispatcher import Dispatcher
+from custom_components.mojelektro_stats.moving import async_move_files
 from custom_components.mojelektro_stats.settings import CannotSplit, split, usage_points
 from custom_components.mojelektro_stats.sinks import (
     InfluxDBSink,
@@ -80,7 +81,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Version 1 kept one sink per reading type; version 2 a list of them; version 3 keeps the
     routing, the daily sync and InfluxDB in the options (settings.py). An entry that cannot be
     migrated (or of a newer version) is refused: it stays as it is and Home Assistant shows the
-    error."""
+    error. Version 4: the setup moves the raw readings, then raises the version (moving.py)."""
     if entry.version == 1 and not _migrate_to_2(hass, entry):
         return False
     if entry.version == 2:
@@ -142,6 +143,7 @@ def _migrate_to_2(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: MojElektroConfigEntry) -> bool:
+    await async_move_files(hass, entry)
     # How far each point has synced; a file from a newer release refuses setup (StoreTooNew)
     # before anything else starts.
     store = SyncStore(hass, sync_store_key(entry.entry_id))
