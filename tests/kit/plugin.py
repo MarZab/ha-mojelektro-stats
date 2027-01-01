@@ -27,12 +27,14 @@ from __future__ import annotations
 
 from collections.abc import Callable, Generator, Iterator, Mapping
 import importlib
+import importlib.util
 import json
 import os
 from pathlib import Path
 from typing import Any
 
 from homeassistant.config_entries import (
+    HANDLERS,
     ConfigEntryState,
     ConfigFlow,
     ConfigSubentryData,
@@ -102,6 +104,17 @@ def entry_subentries() -> list[ConfigSubentryData]:
     return []
 
 
+def entry_version(domain: str) -> tuple[int, int]:
+    """The version the config flow gives a new entry. Home Assistant refuses the options of an older
+    entry until it is set up."""
+    name = f"custom_components.{domain}.config_flow"
+    if importlib.util.find_spec(name) is None:
+        return 1, 1
+    importlib.import_module(name)  # registers the flow
+    flow = HANDLERS.get(domain)
+    return (flow.VERSION, flow.MINOR_VERSION) if flow else (1, 1)
+
+
 @pytest.fixture
 def config_entry(
     hass: HomeAssistant,
@@ -110,8 +123,11 @@ def config_entry(
     entry_options: dict[str, Any],
     entry_subentries: list[ConfigSubentryData],
 ) -> MockConfigEntry:
+    version, minor_version = entry_version(domain)
     entry = MockConfigEntry(
         domain=domain,
+        version=version,
+        minor_version=minor_version,
         title=domain,
         data=entry_data,
         options=entry_options,

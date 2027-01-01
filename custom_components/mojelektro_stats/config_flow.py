@@ -459,8 +459,8 @@ class MojElektroConfigFlow(_FlowStepsMixin, ConnectionFlow, domain=DOMAIN):
     # v2: per-reading-type routing is a list of sink names ({rt: [sink, ...]}).
     # v3: the routing, the daily sync and InfluxDB are options (settings.py);
     # async_migrate_entry moves them. 3.2: the meter's identifikator is the unique id.
-    VERSION = 3
-    MINOR_VERSION = 2
+    # v4: the raw readings are in .storage/ (moving.py).
+    VERSION = 4
     CONNECTION = CONNECTION
 
     def __init__(self) -> None:

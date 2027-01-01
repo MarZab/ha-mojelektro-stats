@@ -1,7 +1,11 @@
 #!/usr/bin/env -S uv run --no-project --quiet python
 # MISE description="Install the dev tools; test installs the rest on first use"
 # From ha-integration-kit: `mise run kit:update` rewrites this file.
+from pathlib import Path
 import subprocess
 import sys
 
+# a new component: lock it as Home Assistant has it (not in CI, which wants the committed lock)
+if not Path("uv.lock").is_file() and "--locked" not in sys.argv:
+    subprocess.call([sys.executable, str(Path(__file__).parent / "scripts" / "ha_lock.py")])
 sys.exit(subprocess.call(["uv", "sync", *sys.argv[1:]]))

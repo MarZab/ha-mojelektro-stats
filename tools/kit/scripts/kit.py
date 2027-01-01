@@ -19,7 +19,6 @@ import sys
 import tomllib
 import traceback
 from typing import Any
-from urllib.request import urlopen
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -169,10 +168,19 @@ def python_runs(python: Path) -> bool:
 
 @task("hassfest")
 def hassfest(args: list[str]) -> int:
-    """hassfest of the latest Home Assistant on PyPI (as CI: the manifest may use keys newer than
-    the tests' version; PyPI, not GitHub tags, which come before a release can be installed), or
-    HASSFEST_VERSION. The core checkout and its venv are cached in .cache/hassfest/."""
-    version = os.environ.get("HASSFEST_VERSION") or newest_home_assistant()
+    """hassfest of the Home Assistant the tests run on, so a new release does not fail an unchanged
+    component; HASSFEST_VERSION picks another: a release, `stable` or `beta`. The core checkout and
+    its venv are cached in .cache/hassfest/."""
+    import ha_lock  # next to this file
+    import ha_upgrade
+
+    try:
+        version = os.environ.get("HASSFEST_VERSION") or ha_lock.tested()
+    except ha_lock.LockError as err:
+        raise TaskError(str(err)) from err
+    if version in ("stable", "beta"):
+        version = ha_upgrade.newest(version)
+    print(f"hassfest of Home Assistant {version}", flush=True)
     repo = Path.cwd()
     cache = repo / ".cache" / "hassfest"
     core, venv = cache / f"core-{version}", cache / f"venv-{version}"
@@ -198,11 +206,16 @@ def hassfest(args: list[str]) -> int:
         # .complete marks a finished install: a failed one is made again on the next run, and so
         # is one whose python is another machine's (a folder shared by a Mac and a sandbox)
         shutil.rmtree(venv, ignore_errors=True)
-        run("uv", "venv", "--quiet", "--python", "3.14", venv)
+        # a newer Home Assistant may need a newer Python: 3.15 of 3.15.2, which uv may not know yet
+        wants = core / ".python-version"
+        wanted = wants.read_text().strip() if wants.is_file() else "3.14"
+        wanted = ".".join(wanted.split(".")[:2])
+        run("uv", "venv", "--quiet", "--python", wanted, venv)
         packages = [f"homeassistant=={version}", "infrared_protocols", "pipdeptree", "tqdm"]
         if (core / "packages" / "hassfest").is_dir():  # a package of its own since 2026.11
             packages.append(str(core / "packages" / "hassfest"))
-        run("uv", "pip", "install", "--quiet", "--python", python, *packages)
+        # --no-config: the component's constraint-dependencies may be another Home Assistant's
+        run("uv", "pip", "install", "--no-config", "--quiet", "--python", python, *packages)
         (venv / ".complete").touch()
     bins = [python.parent, repo / ".venv" / ("Scripts" if os.name == "nt" else "bin")]
     path = os.pathsep.join([*map(str, bins), os.environ.get("PATH", "")])
@@ -220,11 +233,6 @@ def hassfest(args: list[str]) -> int:
         cwd=core,
     )
     return 0
-
-
-def newest_home_assistant() -> str:
-    with urlopen("https://pypi.org/pypi/homeassistant/json", timeout=60) as response:
-        return str(json.load(response)["info"]["version"])
 
 
 # --- the frontend ---------------------------------------------------------------------------
@@ -422,7 +430,7 @@ def dev_card(args: list[str]) -> int:
 def install(args: list[str]) -> int:
     """The integration into the dev Home Assistant (its dependency dev:up started it): build
     the frontend, restart, add it through the config flow. Only this repository's dev Home
-    Assistant: hosts get the integration through their own tooling."""
+    Assistant."""
     devenv = dev()
     devenv.prepare()
     if has_frontend():
@@ -777,10 +785,14 @@ def renew_uv_lock(old_pyproject: bytes) -> None:
     stops it (a conflict in the pins or the file, no network) is the component's to solve."""
     if not Path("uv.lock").is_file() or Path("pyproject.toml").read_bytes() == old_pyproject:
         return
-    if subprocess.run(["uv", "lock", "--quiet"], check=False).returncode:
+    import ha_lock  # next to this file
+
+    try:
+        ha_lock.lock(ha_lock.tested())
+    except (ha_lock.LockError, ValueError) as err:  # ValueError: a file with conflict markers
         print(
-            "warning: uv.lock is not renewed (uv's reason is above): solve it, then run "
-            "`uv lock` and commit uv.lock",
+            f"warning: uv.lock is not renewed: {err}. Solve it, then run `mise run kit:lock` and "
+            "commit pyproject.toml and uv.lock",
             file=sys.stderr,
         )
 
@@ -884,9 +896,16 @@ def kit_ha(args: list[str]) -> int:
     return 0
 
 
+@task("kit:lock")
+def kit_lock(args: list[str]) -> int:
+    """Lock with the package versions Home Assistant fixes; [--upgrade] renews the others."""
+    script("ha_lock.py", *args)
+    return 0
+
+
 @task("release")
 def release(args: list[str]) -> int:
-    """VERSION|patch|minor|major|beta|rc|final [--dry-run] [--yes] [--branch]"""
+    """VERSION [--dry-run] [--yes] [--branch]"""
     if "--tag" in args:
         raise TaskError("a merged release is tagged by CI (release-on-merge.yaml), not by hand")
     return _release_py(args)
@@ -902,13 +921,34 @@ def mise_task(*command: str) -> Task:
     return task
 
 
+def newer_home_assistant(channel: str) -> Task:
+    """The tests, and hassfest when CI runs it, on the newest release or beta. Both run, even when
+    the first fails."""
+
+    def task(args: list[str]) -> int:
+        results = [_exit_code("mise", "run", "kit:ha", channel, "--trial", *args)]
+        if Path("tools/kit/ci/hassfest").is_file():
+            results.append(_exit_code("mise", "run", "hassfest", env={"HASSFEST_VERSION": channel}))
+        return next(filter(None, results), 0)  # a killed command's code is negative
+
+    return task
+
+
+def _exit_code(*command: str, env: dict[str, str] | None = None) -> int:
+    try:
+        run(*command, env=env)
+    except SystemExit as err:
+        return int(err.code or 0)
+    return 0
+
+
 # The kit's CI checks: CI runs every ci:* task (each a job of its own), and weekly every
 # weekly:* task. Each task file is written while kit.toml's [ci] checks or weekly lists it.
 TASKS["ci:check"] = mise_task("check")
 TASKS["ci:oldest-ha"] = mise_task("kit:ha", "minimum", "--trial")
 TASKS["ci:hassfest"] = mise_task("hassfest")
-TASKS["weekly:stable"] = mise_task("kit:ha", "stable", "--trial")
-TASKS["weekly:beta"] = mise_task("kit:ha", "beta", "--trial")
+TASKS["weekly:stable"] = newer_home_assistant("stable")
+TASKS["weekly:beta"] = newer_home_assistant("beta")
 
 
 def release_tag(args: list[str]) -> int:

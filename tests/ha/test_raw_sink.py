@@ -53,7 +53,7 @@ SECOND = _reading("2026-06-19T00:30:00+02:00", "0.5")
 def path(hass: HomeAssistant, tmp_path: Path) -> Iterator[Path]:
     """Home Assistant's config folder is a new one: the tests share the usual one."""
     with patch.object(hass.config, "config_dir", str(tmp_path)):
-        yield tmp_path / DOMAIN / "readings.db"
+        yield tmp_path / ".storage" / DOMAIN / "readings.db"
 
 
 def _stored(path: Path) -> list[tuple[Any, ...]]:

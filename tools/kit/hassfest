@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --no-project --quiet python
-# MISE description="Validate with hassfest of the latest HA, as CI does"
+# MISE description="Validate with hassfest of the HA the tests run on"
 # From ha-integration-kit: `mise run kit:update` rewrites this file. The task is
 # kit.py's "hassfest" (tools/kit/scripts/kit.py); arguments after `--` go to it.
 from pathlib import Path

@@ -51,6 +51,7 @@ from custom_components.mojelektro_stats.coordinator import (
 from custom_components.mojelektro_stats.sinks.influxdb import InfluxDBAuthError
 from custom_components.mojelektro_stats.sync_store import sync_store_key
 from mojelektro_api import KNOWN_READING_TYPES, AuthError, NotFoundError, TransportError
+from tests.kit.plugin import entry_version
 
 GSRN = "123456789012345678"
 RT = KNOWN_READING_TYPES[0].name
@@ -249,7 +250,7 @@ async def test_an_expired_token_starts_reauth(
 async def test_reconfigure_changes_the_token_and_server(
     recorder_mock: object, hass: HomeAssistant, client: MagicMock
 ) -> None:
-    entry = _entry(hass)
+    entry = _entry(hass, version=entry_version(DOMAIN)[0])
     flow_id = await _start_flow(hass, entry, SOURCE_RECONFIGURE)
     with patch("custom_components.mojelektro_stats.config_flow._validate_meter", return_value={}):
         result = await hass.config_entries.flow.async_configure(
@@ -341,7 +342,7 @@ async def test_a_version_1_entry_is_migrated(
     entry = _entry(hass, version=1, routing=routing)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    assert entry.version == 3
+    assert entry.version == 4
     assert entry.data[CONF_USAGE_POINTS] == [METER]
     assert entry.options[CONF_ROUTING] == migrated
     assert entry.state is ConfigEntryState.LOADED
@@ -356,7 +357,7 @@ async def test_a_version_2_entry_moves_its_settings_to_the_options(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.version == 3
+    assert entry.version == 4
     assert entry.data == {
         CONF_TOKEN: "old-token",
         CONF_SERVER: SERVER_TEST,
@@ -399,7 +400,7 @@ async def test_an_entry_that_cannot_be_migrated_is_left_alone(
 async def test_reconfigure_keeps_the_token_left_empty(
     recorder_mock: object, hass: HomeAssistant, client: MagicMock
 ) -> None:
-    entry = _entry(hass)
+    entry = _entry(hass, version=entry_version(DOMAIN)[0])
     flow_id = await _start_flow(hass, entry, SOURCE_RECONFIGURE)
     with patch(
         "custom_components.mojelektro_stats.config_flow._validate_meter", return_value={}
@@ -439,7 +440,7 @@ async def test_an_entry_gets_its_meter_as_its_unique_id(
     assert (entry.minor_version, entry.unique_id) == (1, None)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
-    assert (entry.minor_version, entry.unique_id) == (2, None if taken else GSRN)
+    assert (entry.version, entry.unique_id) == (4, None if taken else GSRN)
 
 
 # A rejected InfluxDB token is not the account's (Moj Elektro) token: it lives in the entry's

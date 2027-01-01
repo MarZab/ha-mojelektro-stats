@@ -2,6 +2,17 @@
 
 All notable changes to the Moj Elektro Stats integration. Since 2026.12.3 a version names the Home Assistant release it was built and tested with; `2026.12.3.1` is the next release before the move to a newer Home Assistant. Pre-releases (such as `2026.12.3b1`) go to the HACS beta channel.
 
+## 2026.12.4
+
+Built and tested with Home Assistant 2026.12.4.
+
+### Changed
+
+- **The raw readings moved to `/config/.storage/mojelektro_stats/`**, where Home Assistant
+  keeps its own data; it was in `/config/mojelektro_stats/`. The first start moves the whole folder. If it cannot,
+  the integration says why and does not start, and nothing is changed. Make a backup yourself before updating: an older version refuses
+  to start after the move, so the way back is that backup.
+
 ## 2026.12.3
 
 ### Added

@@ -243,6 +243,12 @@
     },
     "database_closed": {
       "message": "Baza {name} je zaprta: integracija je zaustavljena ali se ponovno nalaga."
+    },
+    "files_in_two_places": {
+      "message": "Moj Elektro Stats ima datoteke v {old} in v {new} in ne more ugotoviti, katere so prave. Nič ni bilo spremenjeno. Eno od obeh map premaknite drugam in ponovno naložite integracijo."
+    },
+    "files_not_moved": {
+      "message": "Datotek Moj Elektro Stats ni bilo mogoče premakniti iz {old} v {new}: {error}. Ostale so, kjer so bile. Odpravite težavo in ponovno naložite integracijo."
     }
   },
   "issues": {

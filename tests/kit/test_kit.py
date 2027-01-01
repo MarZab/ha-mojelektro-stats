@@ -224,6 +224,30 @@ def test_pins_match_home_assistant() -> None:
     assert not wrong, "\n".join(wrong)
 
 
+def test_lock_has_home_assistants_versions() -> None:
+    """uv.lock has the package versions Home Assistant fixes (`mise run kit:lock`)."""
+    from homeassistant.const import __version__
+
+    lock = ROOT / "uv.lock"
+    if not lock.is_file():
+        pytest.skip("no uv.lock")
+    ha_pins = _home_assistant_pins()
+    # the integration's own requirements: test_pins_match_home_assistant has those
+    manifest = json.loads(
+        (ROOT / "custom_components" / component_domain() / "manifest.json").read_text()
+    )
+    for requirement in manifest.get("requirements", []):
+        ha_pins.pop(_name(requirement), None)
+    wrong = []
+    for package in tomllib.loads(lock.read_text())["package"]:
+        theirs = ha_pins.get(_name(package["name"]), {})
+        if theirs and package.get("version") not in theirs:
+            wrong.append(f"{package['name']} {package.get('version')}, not {' or '.join(theirs)}")
+    assert not wrong, (
+        f"uv.lock differs from Home Assistant {__version__} (mise run kit:lock): {'; '.join(wrong)}"
+    )
+
+
 BRAND_NAMES = {
     f"{dark}{kind}{hdpi}.png"
     for dark in ("", "dark_")
@@ -367,21 +391,22 @@ def test_raised_exceptions_are_translated() -> None:
     assert not problems, "\n".join(problems)
 
 
-def test_hacs_minimum_is_not_newer_than_the_tested_home_assistant() -> None:
-    """hacs.json's homeassistant (the oldest release HACS installs the integration on) is at or
-    before the release the tests run on: otherwise nothing tests the oldest supported one."""
+def test_the_oldest_home_assistant_is_a_release_not_newer_than_the_tested_one() -> None:
+    """The oldest supported Home Assistant (hacs.json, or the min_ha_version answer) is a release,
+    no newer than the one the tests run on."""
     from homeassistant.const import __version__
     from packaging.version import Version
 
     hacs = ROOT / "hacs.json"
-    if not hacs.is_file():
-        pytest.skip("no hacs.json: no oldest Home Assistant release to check")
-    minimum = json.loads(hacs.read_text()).get("homeassistant")
-    if not minimum:
-        pytest.skip("hacs.json names no homeassistant: no oldest release to check")
+    minimum = json.loads(hacs.read_text()).get("homeassistant") if hacs.is_file() else None
+    where = "hacs.json homeassistant" if minimum else ".copier-answers.yml min_ha_version"
+    minimum = str(minimum or _answers().get("min_ha_version"))
+    assert re.fullmatch(r"20\d\d\.([1-9]|1[0-2])\.\d+(b\d+)?", minimum), (
+        f"{where} {minimum} is no Home Assistant release: "
+        f"mise run kit:ha -- <version> --min <oldest>"
+    )
     assert Version(minimum) <= Version(__version__), (
-        f"hacs.json homeassistant {minimum} is newer than the tested {__version__}: "
-        f"mise run kit:ha -- <version>"
+        f"{where} {minimum} is newer than the tested {__version__}: mise run kit:ha -- <version>"
     )
 
 

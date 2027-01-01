@@ -49,8 +49,9 @@ async def test_an_entry_takes_its_own_the_last_one_everything_but_the_records(
     (cache / "first").mkdir()
     (cache / "frontend" / "2" / "app.js").write_text("served")
     kit.in_use(hass, cache / "frontend" / "2")
-    records = Path(hass.config.path(domain, "records.db"))
-    records.parent.mkdir()
+    records = kit.data_folder(hass, domain) / "records.db"
+    assert records == tmp_path / ".storage" / domain / "records.db"
+    records.parent.mkdir(parents=True)
     records.write_text("years of them")
     other = Path(hass.config.path(".cache", "other"))
     other.mkdir(parents=True)

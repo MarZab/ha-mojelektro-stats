@@ -9,9 +9,9 @@ without a hacs.json, min_ha_version in .copier-answers.yml).
 
 Checks pytest-homeassistant <version> is published, reads the home-assistant-frontend that
 release's frontend integration requires, and runs `mise run kit:update` with ha_version
-(and frontend_version, and min_ha_version with --min, also written to hacs.json). Then locks and
-lists every pin of this component that the new Home Assistant pins differently
-(tests/kit/test_kit.py::test_pins_match_home_assistant): fix those in pyproject.toml.
+(and frontend_version, and min_ha_version with --min, also written to hacs.json). Then locks with
+the package versions that Home Assistant fixes (ha_lock.py). It first lists every pin of this
+component that the new Home Assistant has at another version: fix those in pyproject.toml.
 
 --trial (CI: `minimum` on every push, `stable` and `beta` weekly): no template update; the
 pins in pyproject.toml are set for the run (the test group's other exact pins, except the
@@ -28,6 +28,8 @@ import subprocess
 import sys
 from urllib.error import HTTPError
 from urllib.request import urlopen
+
+import ha_lock  # next to this file
 
 PYPI = "https://pypi.org/pypi/pytest-homeassistant/{}/json"
 RELEASES = "https://pypi.org/pypi/pytest-homeassistant/json"
@@ -76,24 +78,28 @@ def set_pins(pins: dict[str, str]) -> None:
     pyproject.write_text(text)
 
 
+def own_requirements() -> set[str]:
+    """The packages the integration itself requires (manifest.json)."""
+    return {
+        ha_lock.normal(re.split(r"[^A-Za-z0-9._-]", r.strip())[0])
+        for m in Path("custom_components").glob("*/manifest.json")
+        for r in json.loads(m.read_text()).get("requirements", [])
+    }
+
+
 def relax_pins(keep: set[str]) -> list[str]:
     """For a trial: the test group's other exact pins (the Home Assistant integrations' own
     requirements a component's tests load, such as hassil) without their version, so uv takes
     what that Home Assistant allows. The integration's own requirements (manifest.json) and
     `keep` stay exact. Returns the relaxed names."""
-    manifests = list(Path("custom_components").glob("*/manifest.json"))
-    own = {
-        r.split("==")[0].lower()
-        for m in manifests
-        for r in json.loads(m.read_text()).get("requirements", [])
-    }
+    own = own_requirements()
     pyproject = Path("pyproject.toml")
     text = pyproject.read_text()
     relaxed = []
 
     def relax(match: re.Match[str]) -> str:
         name = match.group(1)
-        if name.lower() in own or name in keep:
+        if ha_lock.normal(name) in own or name in keep:
             return match.group(0)
         relaxed.append(name)
         return f'"{name}"'
@@ -110,7 +116,8 @@ def relax_pins(keep: set[str]) -> list[str]:
 def tested() -> str | None:
     """The pytest-homeassistant version pyproject.toml pins (the release the tests run on)."""
     found = re.search(
-        r'"pytest-homeassistant(?:\[[^\]]*\])?==([^"]+)"', Path("pyproject.toml").read_text()
+        r'"pytest-homeassistant(?:\[[^\]]*\])?==([^"]+)"',
+        Path("pyproject.toml").read_text(),
     )
     return found.group(1) if found else None
 
@@ -148,11 +155,11 @@ def trial(version: str, panel: bool) -> int:
         print(f"Home Assistant {version}: {pins}", flush=True)
         if relaxed:
             print(f"as that Home Assistant allows: {', '.join(relaxed)}", flush=True)
-        lock = subprocess.run(["uv", "lock", "--prerelease", "allow"], check=False)
-        if lock.returncode:
-            print(
-                f"uv lock failed: a pin in pyproject.toml conflicts with Home Assistant {version}"
-            )
+        try:
+            # the integration's own requirements stay as it ships them
+            ha_lock.lock(version, "--prerelease", "allow", own=own_requirements())
+        except ha_lock.LockError as err:
+            print(err)
             return 1
         tests = subprocess.run(["mise", "run", "test", "--", "-q", "--no-header"], check=False)
         result = "pass" if not tests.returncode else "fail"
@@ -243,14 +250,15 @@ def main(argv: list[str]) -> int:
         set_hacs_minimum(minimum)
     if conflicts := conflicted():
         print(
-            f"the update left conflicts in {', '.join(conflicts)}: solve them, run `uv lock`, "
-            "then mise run check",
+            f"the update left conflicts in {', '.join(conflicts)}: solve them, "
+            "run mise run kit:lock, then mise run check",
             file=sys.stderr,
         )
         return 1
-    lock = subprocess.run(["uv", "lock"], check=False)
-    if lock.returncode:
-        print("uv lock failed: a pin in pyproject.toml conflicts with that Home Assistant")
+    try:
+        ha_lock.lock(version)
+    except ha_lock.LockError as err:
+        print(f"{err}\nthen: mise run kit:lock, mise run check")
         return 1
     check = ["uv", "run", "--exact", "--group", "test", "pytest", "-q", "--no-header"]
     pins = subprocess.run([*check, "tests/kit/test_kit.py", "-k", "pins"], check=False)
