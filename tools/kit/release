@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --no-project --quiet python
-# MISE description="Show the version, or release one (VERSION|patch|minor|...)"
+# MISE description="Show the version, or release VERSION"
 # From ha-integration-kit: `mise run kit:update` rewrites this file. The task is
 # kit.py's "release" (tools/kit/scripts/kit.py); its arguments go to it. Only in a component
 # that releases (release in kit.toml is not "none").

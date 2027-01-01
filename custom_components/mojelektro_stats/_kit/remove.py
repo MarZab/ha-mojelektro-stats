@@ -6,7 +6,7 @@ Home Assistant asks first, then calls async_remove_entry).
             hass,
             entry,
             entry_stores=[f"{DOMAIN}.{entry.entry_id}"],  # this entry's own Store files
-            kept=[hass.config.path(DOMAIN, "my.db")],      # the person's records
+            kept=[data_folder(hass, DOMAIN) / "my.db"],    # the person's records
         )
 
 Removed, for the deleted entry: `entry_stores` (Store keys, "<domain>." and more, or the
@@ -22,9 +22,9 @@ Home Assistant's final write at shutdown) writes the file again after it was rem
 Kept: everything else. The paths in `kept` (a database, files the person made) are logged as
 kept, with where they are, and never removed, even inside .cache/<domain>/: people delete and
 add an integration again to fix a problem, and must not lose their records doing it. Nothing
-outside .storage/<domain>.* and .cache/<domain>/ is ever removed (anything else, a key with
-"/", "\\" or "..", raises ValueError), and nothing a running page still uses (in_use: the
-frontend version served in this run).
+outside .storage/<domain>.* and .cache/<domain>/ is ever removed (anything else, such as
+.storage/<domain>/ or a key with "/", "\\" or "..", raises ValueError), and nothing a running page
+still uses (in_use: the frontend version served in this run).
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.storage import Store
+from homeassistant.helpers.storage import STORAGE_DIR, Store
 from homeassistant.util.hass_dict import HassKey
 
 _LOGGER = logging.getLogger(__name__)
@@ -53,6 +53,13 @@ _CACHE_LOCKS: HassKey[dict[str, asyncio.Lock]] = HassKey("kit_cache_locks")
 def cache_folder(hass: HomeAssistant, domain: str) -> Path:
     """The domain's cache: .cache/<domain>/ in the configuration folder."""
     return Path(hass.config.path(".cache", domain))
+
+
+def data_folder(hass: HomeAssistant, domain: str) -> Path:
+    """The folder for the integration's own files, such as a database: .storage/<domain>/. It is in
+    Home Assistant's backups and never removed here. Name every Store `<domain>.<name>`: the key
+    `<domain>` would be a file in the folder's place."""
+    return Path(hass.config.path(STORAGE_DIR, domain))
 
 
 def on_last_removal(
@@ -157,7 +164,7 @@ async def async_remove_data(
     for store in entry_removed:
         await store.async_remove()
         await hass.async_add_executor_job(
-            _remove_upgrade_copies, hass.config.path(".storage"), store.key
+            _remove_upgrade_copies, hass.config.path(STORAGE_DIR), store.key
         )
     async with cache_lock(hass, domain):
         used = hass.data.get(_IN_USE, set())

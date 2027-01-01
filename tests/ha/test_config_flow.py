@@ -45,6 +45,7 @@ from custom_components.mojelektro_stats.const import (
     SINK_STATISTICS,
 )
 from mojelektro_api import KNOWN_READING_TYPES, AuthError, NotFoundError, TransportError
+from tests.kit.plugin import entry_version
 
 _VALIDATE = "custom_components.mojelektro_stats.config_flow._validate_meter"
 _VALIDATE_INFLUX = "custom_components.mojelektro_stats.config_flow._validate_influxdb"
@@ -78,9 +79,11 @@ def reload() -> Iterator[MagicMock]:
 
 
 def _entry(hass: HomeAssistant, **options: Any) -> MockConfigEntry:
+    version, minor_version = entry_version(DOMAIN)
     entry = MockConfigEntry(
         domain=DOMAIN,
-        version=3,
+        version=version,
+        minor_version=minor_version,
         data={CONF_TOKEN: "tok", CONF_SERVER: SERVER_TEST, CONF_USAGE_POINTS: [POINT]},
         options=options,
     )

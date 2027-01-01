@@ -51,6 +51,7 @@ from custom_components.mojelektro_stats.coordinator import (
 from custom_components.mojelektro_stats.sinks.influxdb import InfluxDBAuthError
 from custom_components.mojelektro_stats.sync_store import sync_store_key
 from mojelektro_api import KNOWN_READING_TYPES, AuthError, NotFoundError, TransportError
+from tests.kit.plugin import entry_version
 
 GSRN = "123456789012345678"
 RT = KNOWN_READING_TYPES[0].name
@@ -249,7 +250,7 @@ async def test_an_expired_token_starts_reauth(
 async def test_reconfigure_changes_the_token_and_server(
     recorder_mock: object, hass: HomeAssistant, client: MagicMock
 ) -> None:
-    entry = _entry(hass)
+    entry = _entry(hass, version=entry_version(DOMAIN)[0])
     flow_id = await _start_flow(hass, entry, SOURCE_RECONFIGURE)
     with patch("custom_components.mojelektro_stats.config_flow._validate_meter", return_value={}):
         result = await hass.config_entries.flow.async_configure(
@@ -399,7 +400,7 @@ async def test_an_entry_that_cannot_be_migrated_is_left_alone(
 async def test_reconfigure_keeps_the_token_left_empty(
     recorder_mock: object, hass: HomeAssistant, client: MagicMock
 ) -> None:
-    entry = _entry(hass)
+    entry = _entry(hass, version=entry_version(DOMAIN)[0])
     flow_id = await _start_flow(hass, entry, SOURCE_RECONFIGURE)
     with patch(
         "custom_components.mojelektro_stats.config_flow._validate_meter", return_value={}

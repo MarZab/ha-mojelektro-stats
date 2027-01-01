@@ -35,17 +35,18 @@ mise run dev:screenshot   # Screenshot a page of the dev HA in Chromium (dev:up)
 mise run dev:token        # Print a token for the dev HA (onboards it as dev/dev)
 mise run dev:up           # Start the dev Home Assistant (port DEV_PORT, default 8123)
 mise run format           # Apply ruff fixes and formatting
-mise run hassfest         # Validate with hassfest of the latest HA, as CI does
+mise run hassfest         # Validate with hassfest of the HA the tests run on
 mise run kit:ha           # Move tests and dev HA to another Home Assistant
+mise run kit:lock         # Lock with the versions Home Assistant fixes (--upgrade)
 mise run kit:status       # Kit version, newest release, edited kit files
 mise run kit:update       # Pull ha-integration-kit's changes (copier update)
 mise run lint             # ruff check and format check, workflow audit
-mise run release          # Show the version, or release one (VERSION|patch|minor|...)
+mise run release          # Show the version, or release VERSION
 mise run setup            # Install the dev tools; test installs the rest on first use
 mise run test             # Run the tests (extra arguments go to pytest)
 mise run type             # mypy --strict on the integration
-mise run weekly:beta      # Weekly: the tests on the newest Home Assistant beta
-mise run weekly:stable    # Weekly: the tests on the newest Home Assistant
+mise run weekly:beta      # Weekly: tests and hassfest on the newest HA beta
+mise run weekly:stable    # Weekly: tests and hassfest on the newest HA release
 ```
 
 ## Start a component
@@ -121,7 +122,15 @@ More: https://marzab.github.io/ha-integration-kit/ownership/
 
 - `_kit/database.py` (`DatabaseAccess`: executor, one call at a time), `sqlite.py`
   (`open_database`: versions, upgrades), `rows.py` (tables as Python), `backup.py` (writes wait during a backup).
-- The file is `hass.config.path(DOMAIN, "<name>.db")`, also listed in `kept` of `remove.py`.
+- The file is `data_folder(hass, DOMAIN) / "<name>.db"` (`remove.py`: `.storage/<domain>/`), also
+  listed in `kept`. Other records go there too; what can be made again goes into `.cache/<domain>/`.
+- Never name a Store just `<domain>`: its file would be where the folder goes.
+- Files kept elsewhere move in `async_setup_entry`, before the database opens: rename the whole
+  folder, stop with a `ConfigEntryError` when it is a link, both places have files or the rename
+  fails, then raise the entry's version. It needs the flow's `VERSION` raised and an
+  `async_migrate_entry` that returns True for the old one and leaves it. The old folder is missing
+  only when `iterdir()` raises `FileNotFoundError`, not when `exists()` is False. With more than one
+  entry, check and rename under one lock.
 - A new component has `database.py` (one example table, the store, `database_path`), `backup.py`,
   the open and close in `__init__.py`, `kept` on removal and the file's facts in diagnostics.
 - A feature added later brings none of that: write `backup.py` yourself (no test asks for it):
@@ -254,7 +263,8 @@ More: https://marzab.github.io/ha-integration-kit/backend/utilities/#errors-user
   entry_folders=..., stores=..., kept=...)`.
 - An entry's own Store keys and `.cache/<domain>/` folders go with it; `.cache/<domain>/`, `stores`
   and the grants go with the last entry (ignored discoveries do not count).
-- A database of people's records is `kept`: never removed, even inside `.cache/<domain>/`.
+- A database of people's records is in `data_folder(hass, DOMAIN)` (`.storage/<domain>/`) and `kept`:
+  never removed.
 - Pass a Store saved with `async_delay_save` as the object, not its key, or its pending save writes
   the file again.
 - Nothing outside `.storage/<domain>.*` and `.cache/<domain>/` is removed; anything else, and a
@@ -291,7 +301,7 @@ More: https://marzab.github.io/ha-integration-kit/tasks/
 ## The dev Home Assistant
 
 - The dev Home Assistant (`.dev/`, Docker from `tools/kit/compose.yaml`) is the only one the tasks
-  touch. Hosts get the integration through their own tooling.
+  touch.
 - `mise run dev:install` adds the integration through its config flow, with the answers in
   `tools/dev-flow.json`.
 - Users: dev/dev (owner, admin) and user/user (not an admin, `person.user`). `--user user` works on
@@ -322,16 +332,14 @@ More: https://marzab.github.io/ha-integration-kit/dev/
   `translations/en.json` (`check_flow_translations`, autouse), or the test fails.
 - `hass_config_dir` is a temporary folder per test: what the integration writes with
   `hass.config.path()` stays out of the repository.
-- Tests cover behaviour at public boundaries (the config flow, entities, actions, WebSocket
-  commands, views), not internals.
-- Near-identical tests are one parametrized table. No test exists just for coverage.
-- Only external I/O is mocked. Tests use no network and no sleeping.
-- A bug fix starts with a failing test.
 - A test that runs over 30 seconds fails (pytest-timeout).
 - pytest runs asyncio in debug mode: a blocking call or a slow callback in the event loop is
   reported. The fix is `hass.async_add_executor_job`, not silencing it.
 - Kit tests check brand images, translations (same keys and placeholders in every language),
   translated exceptions and repair issues, actions in `services.yaml` and `hacs.json`'s minimum.
+- `uv.lock` has the package versions Home Assistant fixes: `mise run kit:lock` writes them into
+  `pyproject.toml` (`constraint-dependencies`, not edited by hand) and locks. After adding a
+  requirement run it instead of `uv lock`; `-- --upgrade` takes newer versions of the others.
 - `mise run kit:ha -- <version> [--min <version>]` moves the tests and the dev Home Assistant.
 
 More: https://marzab.github.io/ha-integration-kit/testing/
@@ -344,7 +352,7 @@ More: https://marzab.github.io/ha-integration-kit/testing/
   `scorecard`, `windows` (the last two off by default). `hacs`, `codeql` and
   `dependency_review` run on pushes to `main`, and on pull requests only when `pull_request`
   names them.
-- `mise run release <target>` is the only way the version changes. It starts on the default
+- `mise run release <version>` is the only way the version changes. It starts on the default
   branch, up to date with origin, and needs the `## X.Y.Z` section in `CHANGELOG.md`.
 - `release`:
   - `tag` and `github` push the commit and the tag;

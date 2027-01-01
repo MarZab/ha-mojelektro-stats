@@ -3,10 +3,10 @@ files for it, .copier-answers.yml): through a pull request or directly. A compon
 release = "none" has no release task.
 
 Usage: release.py                    show the version and whether it is released
-       release.py VERSION|patch|minor|major|beta|rc|final [--dry-run] [--yes] [--branch]
+       release.py VERSION [--dry-run] [--yes] [--branch]
        release.py --tag              CI, after a merge (kit.py release:tag): tag the version
 
-`mise run release patch` (no `--` needed) writes the version into manifest.json (and the files
+`mise run release 1.2.0` (no `--` needed) writes the version into manifest.json (and the files
 pyproject.toml's [tool.kit.release] stamps) and commits it with CHANGELOG.md, which must have the
 `## X.Y.Z` section (an edit not yet committed is taken into the release commit). Then, by
 kit.toml's `release`:
@@ -24,9 +24,8 @@ Either way it starts from the default branch as origin has it. --branch releases
 older version directly from the branch checked out (not the default one); release.yaml publishes
 that tag without making it the latest. Never from a detached HEAD.
 
-Pre-releases use Home Assistant's style: 1.2.0b1, 1.2.0rc1. A stable version starts a beta or
-release candidate of the next minor version. The current version itself can be released while
-it has no tag (the first release, or a version set by hand).
+VERSION is newer than the current one: 1.2.0, 1.2.0.1 or a pre-release (1.3.0b1, 1.3.0rc1). The
+current one can be released while it has no tag (the first release, or a version set by hand).
 """
 
 from __future__ import annotations
@@ -56,53 +55,25 @@ def _manifest() -> Path:
 
 MANIFEST = _manifest()
 NAME = json.loads(MANIFEST.read_text())["name"]
-KINDS = ("patch", "minor", "major", "beta", "rc", "final")
+VERSION = re.compile(r"\d+\.\d+\.\d+(\.\d+)?((a|b|rc)\d+)?")
 
 
 class ReleaseError(Exception):
     pass
 
 
-def next_version(current: str, kind: str, *, released: bool = True) -> str:
-    """The version after `current` for a kind, or `kind` itself when it is a version.
-
-    While `current` is not released (no tag yet), it may be released as it is.
-    """
+def next_version(current: str, target: str, *, released: bool = True) -> str:
+    """`target`, when it is a version newer than `current`, or `current` while it has no tag."""
+    try:
+        wanted = Version(target)
+    except InvalidVersion as err:
+        raise ReleaseError(f"{target} is not a version") from err
     now = Version(current)
-    base = f"{now.major}.{now.minor}.{now.micro}"
-    if kind not in KINDS:
-        try:
-            wanted = Version(kind)
-        except InvalidVersion as err:
-            raise ReleaseError(
-                f"{kind} is neither a version nor one of {', '.join(KINDS)}"
-            ) from err
-        if wanted < now or (wanted == now and released):
-            raise ReleaseError(f"{kind} is not newer than {current}")
-        return str(wanted)
-    stage, number = now.pre or (None, 0)
-    if kind == "final":
-        if stage is None:
-            raise ReleaseError(f"{current} is already final")
-        return base
-    if kind in ("patch", "minor", "major"):
-        if stage is not None:
-            raise ReleaseError(
-                f"{current} is a pre-release: release it with final, or continue with beta or rc"
-            )
-        if kind == "patch":
-            return f"{now.major}.{now.minor}.{now.micro + 1}"
-        if kind == "minor":
-            return f"{now.major}.{now.minor + 1}.0"
-        return f"{now.major + 1}.0.0"
-    letter = "b" if kind == "beta" else "rc"
-    if stage is None:
-        return f"{now.major}.{now.minor + 1}.0{letter}1"
-    if stage == letter:
-        return f"{base}{letter}{number + 1}"
-    if letter == "rc":
-        return f"{base}rc1"
-    raise ReleaseError(f"{current} is a release candidate: continue with rc or final")
+    if wanted < now or (wanted == now and released):
+        raise ReleaseError(f"{target} is not newer than {current}")
+    if not VERSION.fullmatch(str(wanted)):  # the release workflow takes no other form
+        raise ReleaseError(f"{target} is not like 1.2.3, 1.2.3.4 or 1.2.3b1")
+    return str(wanted)
 
 
 def version_notes(
@@ -422,7 +393,9 @@ def main() -> int:
         print(f"error: {err}", file=sys.stderr)
         return 1
     current = json.loads(MANIFEST.read_text())["version"]
-    released = bool(git("tag", "--list", f"v{current}"))
+    # before a release, a tag only origin has counts too: CI makes it after the merge
+    tag = f"v{current}"
+    released = tagged(tag) if args.target else bool(git("tag", "--list", tag))
     try:
         extras = load()
     except ExtrasError as err:

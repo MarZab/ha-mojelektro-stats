@@ -4,7 +4,7 @@
     build = "release:assets"        # a task of the component that builds the extra files
     assets = ["dist/*.zip"]         # attached to the GitHub release next to <domain>.zip
     stamp = [                       # the version is written into these by `mise run release`
-      { path = "worker/src/version.ts", pattern = 'VERSION = "([^"]*)"' },
+      { path = "custom_components/pantry/const.py", pattern = 'VERSION = "([^"]*)"' },
     ]
 
 `pattern` is a regular expression with one group, the version; it must match exactly once.
